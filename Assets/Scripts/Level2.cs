@@ -344,7 +344,7 @@ namespace Dreamscape
             pressure = Mathf.Max(0, pressure - dt / Tuning.PressureDecaySeconds);
 
             // animate the hero: run cycle with footsteps, jump tuck, slide
-            runBob += dt * speed * 1.15f;
+            runBob += dt * speed * 1.15f * (8.33f / Tuning.L2Speed);   // stride rate stays natural at the faster run speed
             player.position = new Vector3(Px, Py, Z);
             bool moving = speed > 0.5f;
             float lean = Sliding ? -62 : 0;
@@ -428,7 +428,7 @@ namespace Dreamscape
             foreach (var t in scenery) if (t.position.z < Z - 20) t.position += new Vector3(0, 0, 54 * 3.7f);
 
             if (!Playing) return;
-            while (nextSpec < specs.Count && StartZ + specs[nextSpec].Z < Z + 62) Spawn(specs[nextSpec++]);
+            while (nextSpec < specs.Count && StartZ + specs[nextSpec].Z < Z + Tuning.L2SpawnAhead) Spawn(specs[nextSpec++]);
             float pcy = Py + (Sliding ? 0.42f : 0.88f), phy = Sliding ? 0.42f : 0.85f;
             for (int i = Obs.Count - 1; i >= 0; i--)
             {

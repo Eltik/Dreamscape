@@ -10,27 +10,29 @@ namespace Dreamscape
         public const int BigDamage = 2;               // big object ("the bigger the object, the more damage")
 
         // ---- Level 1: the fall ----
-        public const float L1Length = 1300f;          // metres fallen during play
-        public const float L1SpeedStart = 5f;          // fall speed at the top: slow and weightless
-        public const float L1SpeedEnd = 15f;           // fall speed at the bottom: fast and chaotic (about 2:20 in total)
+        public const float L1Length = 2080f;          // metres fallen during play (was 1300 at the old, slower speeds)
+        public const float L1SpeedStart = 8f;          // fall speed at the top (was 5: playtest said the game felt slow)
+        public const float L1SpeedEnd = 24f;           // fall speed at the bottom (was 15). Still about 2:20 in total without SHIFT
+        public const float L1FastFactor = 1.5f;        // fall-speed multiplier while SHIFT is held (about 1:35 if held all the way)
         public const float L1RevealAt = 0.4f;          // where the sky starts to darken and the broken clock appears (0-1)
-        public const float L1MoveSpeed = 9f;          // WASD speed
+        public const float L1MoveSpeed = 10.5f;       // WASD speed
         public const float L1HalfWidth = 7f;          // play area half-size
         public const float L1HalfHeight = 4.2f;
-        public const float L1WaveGapStart = 30f;      // metres between obstacle waves, start
-        public const float L1WaveGapEnd = 13f;        // ...and end
+        public const float L1WaveGapStart = 42f;      // metres between obstacle waves, start
+        public const float L1WaveGapEnd = 19f;        // ...and end
 
         // ---- Level 2: the run ----
-        public const float L2Length = 1125f;          // 2:15 at normal speed, 1:30 sprinting (was 1500: playtest said too long)
-        public const float L2Speed = 8.33f;           // metres per second
-        public const float L2SprintSpeed = 12.5f;     // while SPACE is held
-        public const float L2StrafeSpeed = 8f;
+        public const float L2Length = 1690f;          // 2:15 at normal speed, about 1:35 sprinting (longer in metres because the run is faster)
+        public const float L2Speed = 12.5f;           // metres per second (was 8.33)
+        public const float L2SprintSpeed = 18f;       // while SPACE is held (was 12.5)
+        public const float L2StrafeSpeed = 9.5f;
         public const float L2HalfWidth = 2.6f;        // how far the player can move sideways
         public const float JumpHeight = 2.1f;
         public const float JumpTime = 0.78f;
         public const float SlideTime = 0.85f;
-        public const float L2ObstacleGapStart = 28f;  // metres between obstacles, start
-        public const float L2ObstacleGapEnd = 13f;    // ...and end
+        public const float L2ObstacleGapStart = 38f;  // metres between obstacles, start
+        public const float L2ObstacleGapEnd = 18f;    // ...and end
+        public const float L2SpawnAhead = 92f;        // how far ahead obstacles drop in (keeps the same reaction time at the faster speed)
         public const float CollapseGap = 3.2f;          // how far behind the floor crumbles normally
         public const float CollapseGapStunned = 1.4f; // ...right after a hit
         public const float StunSeconds = 1.1f;

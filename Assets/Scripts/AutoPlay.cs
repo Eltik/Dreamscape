@@ -89,7 +89,7 @@ namespace Dreamscape
                     foreach (var o in l.Obs)
                     {
                         float dz = o.Pos.z - l.Z;
-                        if (o.Dead || o.Piece >= 0 || dz < -1.5f || dz > 34) continue;
+                        if (o.Dead || o.Piece >= 0 || dz < -1.5f || dz > Mathf.Max(34f, l.Speed * 2.4f)) continue;
                         float tt = dz / Mathf.Max(1f, l.Speed);
                         Vector3 pos = o.Pos + o.Vel * tt;
                         float k = Mathf.Max(Mathf.Abs(pos.x - c.x) - o.Half.x - 0.5f, Mathf.Abs(pos.y - c.y) - o.Half.y - 0.5f);
@@ -139,7 +139,7 @@ namespace Dreamscape
                 if (o.Kind == Level2.High && dz < speed * 0.5f && dz > -1.2f) slide = true;
             }
             float gs = l.NextGapStart(l.Z);
-            if (gs - l.Z < 1.3f && gs - l.Z > -0.5f) In.BotJump = true;
+            if (gs - l.Z < Mathf.Max(1.3f, speed * 0.12f) && gs - l.Z > -0.5f) In.BotJump = true;
             slideHold = slide ? 0.1f : slideHold - Time.deltaTime;
             In.BotSlide = slideHold > 0;
             if (In.BotSlide) In.BotJump = false;

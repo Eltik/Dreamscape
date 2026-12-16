@@ -13,10 +13,10 @@ Open the project in Unity, open `Assets/Scenes/Main.unity`, press Play. Or run `
 | Move | W A S D | A / D |
 | Jump | – | W |
 | Slide | – | S |
-| Faster | – (speeds up by itself) | SPACE (run faster) |
+| Faster | SHIFT (fall faster; it also speeds up by itself) | SPACE (run faster) |
 | Pause | ESC | ESC |
 
-Five hearts per level. Small objects cost one heart, big ones two. Each level awards two clock pieces automatically: one halfway through and one at the end, four in total. There is no score; the goal is to finish the story. In Level 2 a hit slows you down and the collapsing floor closes in; a second hit within about two seconds and it catches you. Level 1 speeds up by itself and takes about 2:20. Level 2 takes about 2:15 at normal speed, or 1:30 holding SPACE the whole way.
+Five hearts per level. Small objects cost one heart, big ones two. Each level awards two clock pieces automatically: one halfway through and one at the end, four in total. There is no score; the goal is to finish the story. In Level 2 a hit slows you down and the collapsing floor closes in; a second hit within about two seconds and it catches you. Level 1 speeds up by itself and takes about 2:20, or about 1:35 holding SHIFT the whole way. Level 2 takes about 2:15 at normal speed, or about 1:35 holding SPACE the whole way.
 
 ## Where things are
 

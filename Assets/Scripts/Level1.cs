@@ -29,7 +29,7 @@ namespace Dreamscape
 
     /// <summary>
     /// LEVEL 1 - THE DREAM. The hero free-falls through a tunnel of clouds (camera behind their back),
-    /// steering with WASD and holding SPACE to fall faster. Friendly dream objects drift past; as the fall
+    /// steering with WASD and holding SHIFT to fall faster. Friendly dream objects drift past; as the fall
     /// goes on the sky turns to storm and the nightmare versions take over. Ends in the dark hole.
     /// The level is built along +Z: "down" in the story is "forward" in the scene.
     /// </summary>
@@ -54,6 +54,7 @@ namespace Dreamscape
         int nextSpec;
         float vx, vy, lightningIn = 4f, bob;
         public float Z, Px, Py, StartZ, Speed;
+        float fastK;               // 0-1, eases in while SHIFT (fall faster) is held
         public bool Playing, Completed;
         public bool Retry;   // true after a game over: skip the story beats
         public float Progress { get { return Playing ? Mathf.Clamp01((Z - StartZ) / Tuning.L1Length) : 0; } }
@@ -127,7 +128,7 @@ namespace Dreamscape
             for (float d = 90; d < L - 80;)
             {
                 float p = d / L;
-                if (!Retry && d > L * Tuning.L1RevealAt - 20 && d < L * Tuning.L1RevealAt + 75) { d += 12; continue; }   // room for the clock to appear
+                if (!Retry && d > L * Tuning.L1RevealAt - 30 && d < L * Tuning.L1RevealAt + 120) { d += 12; continue; }   // room for the clock to appear
                 int n = 2 + (p > 0.25f ? 1 : 0) + (p > 0.5f ? 1 : 0) + (p > 0.75f && rnd() < 0.7f ? 1 : 0);
                 var placed = new List<Vector2>();
                 for (int i = 0; i < n; i++)
@@ -209,7 +210,7 @@ namespace Dreamscape
             for (int i = 0; i < puffMats.Length; i++) puffMats[i].SetColor("_BaseColor", tint);
             wispMat.SetColor("_BaseColor", new Color(tint.r, tint.g, tint.b, 0.22f));
             g.Post.Set(Mathf.Lerp(0.55f, 0.9f, s), Mathf.Lerp(0.18f, 0.42f, s), Mathf.Lerp(12, -22, s), Mathf.Lerp(4, 16, s), Color.Lerp(new Color(1f, 0.98f, 0.96f), new Color(0.86f, 0.9f, 1f), s), 0);
-            g.Sfx.LoopB("wind", Mathf.Clamp01(0.25f + Speed / 26f) * (1 - hole));
+            g.Sfx.LoopB("wind", Mathf.Clamp01(0.25f + Speed / (Tuning.L1SpeedEnd * 1.73f)) * (1 - hole));
             if (s > 0.2f && hole < 0.5f)
             {
                 lightningIn -= Time.deltaTime;
@@ -245,9 +246,9 @@ namespace Dreamscape
             g.Cam.transform.position = new Vector3(Px * 0.55f, Py * 0.55f + 0.9f, Z - 7.5f);
             g.Cam.transform.rotation = Quaternion.Euler(3 - vy * 0.25f, vx * 0.3f, -vx * 0.5f);
             float rush = Mathf.InverseLerp(Tuning.L1SpeedStart, Tuning.L1SpeedEnd, speed);
-            g.Cam.fieldOfView = Mathf.Lerp(g.Cam.fieldOfView, Mathf.Lerp(58, 74, rush), dt * 2);
+            g.Cam.fieldOfView = Mathf.Lerp(g.Cam.fieldOfView, Mathf.Lerp(58, 74, rush) + 8 * fastK, dt * 3);
             g.Hud.TickBackdropZoom(dt, speed / 48f);
-            streakMat.SetColor("_BaseColor", new Color(1, 1, 1, Mathf.Lerp(0.06f, 0.32f, rush)));
+            streakMat.SetColor("_BaseColor", new Color(1, 1, 1, Mathf.Lerp(0.06f, 0.32f, rush) + 0.2f * fastK));
             g.ApplyShake();
 
             foreach (var w in wisps)
@@ -332,7 +333,9 @@ namespace Dreamscape
             while (Z < StartZ + Tuning.L1Length && g.Hearts > 0)
             {
                 float p = Progress, dt = Time.deltaTime;
-                Step(dt, Mathf.Lerp(Tuning.L1SpeedStart, Tuning.L1SpeedEnd, p), true);     // speeds up by itself, no player control
+                // speeds up by itself; holding SHIFT falls faster still
+                fastK = Mathf.MoveTowards(fastK, In.FallFast ? 1 : 0, dt * 3);
+                Step(dt, Mathf.Lerp(Tuning.L1SpeedStart, Tuning.L1SpeedEnd, p) * Mathf.Lerp(1, Tuning.L1FastFactor, fastK), true);
                 Atmosphere(p, 0);
                 g.Hud.SetProgress(p);
 
@@ -388,7 +391,7 @@ namespace Dreamscape
             g.Mark("level1_hole");
             Playing = false;
             float e = 0;
-            yield return GameRoot.Wait(2.2f, dt => { e += dt; Step(dt, 18f, false); Atmosphere(1, e / 2f); g.Hud.SetFade(Color.black, Mathf.Clamp01(e / 1.8f)); });
+            yield return GameRoot.Wait(2.2f, dt => { e += dt; Step(dt, Tuning.L1SpeedEnd * 1.2f, false); Atmosphere(1, e / 2f); g.Hud.SetFade(Color.black, Mathf.Clamp01(e / 1.8f)); });
             g.Hud.SetFade(Color.black, 1);
             g.AwardPiece(1, "Clock piece recovered  (2 of 4)");
             Completed = true;
@@ -396,7 +399,7 @@ namespace Dreamscape
 
         IEnumerator CardThen(Action done)
         {
-            yield return g.Hud.ControlsCard("Level 1 — The Dream", new[] { "W A S D", "ESC" }, new[] { "Move up, left, down, right", "Pause" },
+            yield return g.Hud.ControlsCard("Level 1 — The Dream", new[] { "W A S D", "SHIFT", "ESC" }, new[] { "Move up, left, down, right", "Fall faster", "Pause" },
                 new[] { "Avoid everything in your way. Bigger things cost more hearts.", "Lose all five hearts and the level starts over.", "You fall faster and faster the deeper you go." });
             done();
         }

@@ -40,6 +40,8 @@ namespace Dreamscape
         public static bool JumpDown { get { return Bot ? BotJump : Down(Key.W) || Down(Key.UpArrow); } }
         public static bool SlideHeld { get { return Bot ? BotSlide : Held(Key.S) || Held(Key.DownArrow); } }
         public static bool Fast { get { return Bot ? BotFast : Held(Key.Space); } }
+        /// <summary>Level 1: hold SHIFT to fall faster.</summary>
+        public static bool FallFast { get { return Bot ? BotFast : Held(Key.LeftShift) || Held(Key.RightShift); } }
 
         public static bool ClickDown
         {
