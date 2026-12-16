@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the Mac app and zips it for sharing -> Builds/Dreamscape-mac.zip
 P="$(cd "$(dirname "$0")/.." && pwd)"
-bash "$P/Tools/build_mac.sh" || exit 1
+# SKIP_BUILD=1 packages the app already in Builds/macOS (use it while the Unity editor has the project open)
+[ "$SKIP_BUILD" = 1 ] || bash "$P/Tools/build_mac.sh" || exit 1
 APP="$P/Builds/macOS/Dreamscape.app"
 [ -d "$APP" ] || { echo "PACKAGE_FAILED no app"; exit 1; }
 STAGE="$P/Builds/share/Dreamscape"
@@ -23,7 +24,7 @@ If that does not work, open Terminal and run (with the path to where you put it)
     xattr -cr ~/Downloads/Dreamscape/Dreamscape.app
 
 CONTROLS
-Level 1:  W A S D steer (you fall faster by yourself)
+Level 1:  W A S D steer    SHIFT fall faster
 Level 2:  A / D move       W jump     S slide     SPACE run faster
 ESC pauses. Quit from the pause menu or with Cmd+Q.
 TXT
