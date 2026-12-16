@@ -7,8 +7,6 @@ python3 - "$P/Logs/conversion_report.json" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
 for k, v in r.items():
-    print(k, v.get('ok'), v.get('objects'), v.get('tris'), v.get('size_xyz'), v.get('min'), v.get('pieces') or '', (v.get('error') or '')[-300:])
-for k in ['Unicorn', 'Anvil_rusty_bloody', 'Character']:
-    print(k, r[k].get('mats'))
+    print(k, v.get('ok'), v.get('tris'), v.get('size_xyz'), v.get('parts') or ('loop %s frames @%s fps' % (v.get('loop_frames'), v.get('fps')) if v.get('animated') else ''), (v.get('error') or '')[-300:])
 PY
 echo CONVERT_DONE

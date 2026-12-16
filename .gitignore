@@ -21,3 +21,5 @@
 .DS_Store
 # test output
 /TestShots/
+# downloaded CC0 source recordings (re-fetch with Tools/fetch_audio_sources.py)
+/_AudioSource/

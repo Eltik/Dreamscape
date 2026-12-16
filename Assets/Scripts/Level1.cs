@@ -14,6 +14,9 @@ namespace Dreamscape
         public float Spin, FallT = -1, RestY;
         public bool Dead, Landed;
         public Transform Shadow;
+        public ToyRig Rig;
+        public bool Scary, Passed;
+        public float Squash;
     }
 
     public struct Spec
@@ -34,14 +37,17 @@ namespace Dreamscape
     {
         static readonly string[] Friendly = { "Sheep", "TeddyBear", "Unicorn", "RagDoll", "Cat", "Anvil", "Pillow" };
         static readonly string[] Nightmare = { "Sheep_nightmare", "TeddyBear_nightmare", "Unicorn_nightmare", "RagDoll_nightmare", "Anvil_rusty_bloody" };
-        static readonly Color[] DreamPuffs = { new Color(1f, 0.74f, 0.87f), new Color(0.8f, 0.72f, 0.98f), new Color(1f, 0.93f, 0.86f), new Color(1f, 0.82f, 0.78f), new Color(0.88f, 0.76f, 0.99f), new Color(0.97f, 0.86f, 0.97f) };
-        static readonly Color[] StormPuffs = { new Color(0.26f, 0.25f, 0.34f), new Color(0.18f, 0.18f, 0.27f), new Color(0.33f, 0.31f, 0.41f), new Color(0.22f, 0.2f, 0.3f), new Color(0.15f, 0.15f, 0.22f), new Color(0.29f, 0.27f, 0.37f) };
-        const float RingStep = 11f;
-        const int RingCount = 18;
+        const float RingStep = 9f;
+        const int RingCount = 20;
 
         readonly GameRoot g;
         Transform root, player, model;
-        readonly Material[] puffMats = new Material[6];
+        readonly Material[] puffMats = new Material[Gfx.CloudVariants];
+        Material wispMat;
+        readonly List<Transform> wisps = new List<Transform>();
+        readonly List<Transform> streaks = new List<Transform>();
+        Material streakMat;
+        HeroRig hero;
         readonly List<Transform> rings = new List<Transform>();
         readonly List<Spec> specs = new List<Spec>();
         public readonly List<Ob> Obs = new List<Ob>();
@@ -54,7 +60,7 @@ namespace Dreamscape
 
         public Level1(GameRoot game) { g = game; }
 
-        public void Dispose() { if (root != null) UnityEngine.Object.Destroy(root.gameObject); }
+        public void Dispose() { if (root != null) UnityEngine.Object.Destroy(root.gameObject); g.Hud.ShowPieces(true); }
 
         void Build()
         {
@@ -63,7 +69,9 @@ namespace Dreamscape
             player.SetParent(root, false);
             Vector3 half;
             model = Models.Spawn("Character", player, 1.5f, true, out half);
-            for (int i = 0; i < 6; i++) puffMats[i] = Mats.NewLit(DreamPuffs[i], 0f);
+            hero = new HeroRig(model);
+            // the cloud tunnel: painted cumulus sprites with their fluffy side facing the middle
+            for (int i = 0; i < puffMats.Length; i++) puffMats[i] = Mats.NewFade(Color.white, Gfx.CloudTex(i));
             var rng = new System.Random(77);
             for (int r = 0; r < RingCount; r++)
             {
@@ -71,20 +79,41 @@ namespace Dreamscape
                 ring.SetParent(root, false);
                 ring.position = new Vector3(0, 0, (r - 2) * RingStep);
                 ring.rotation = Quaternion.Euler(0, 0, (float)rng.NextDouble() * 360);
-                for (int k = 0; k < 6; k++)
+                for (int k = 0; k < 8; k++)
                 {
-                    float a = k * Mathf.PI * 2 / 6f, rad = 17.5f + (float)rng.NextDouble() * 6f;
-                    var c = new Vector3(Mathf.Cos(a) * rad * 1.35f, Mathf.Sin(a) * rad, 0);
-                    for (int s = 0; s < 3; s++)
-                    {
-                        var off = new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f) * 5.5f;
-                        var puff = Prim.Make(PrimitiveType.Sphere, ring, c + off, Vector3.one * (5f + (float)rng.NextDouble() * 3.5f), puffMats[rng.Next(6)], "Puff");
-                        puff.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    }
+                    float a = k * Mathf.PI * 2 / 8f + (float)rng.NextDouble() * 0.4f, rad = 14.5f + (float)rng.NextDouble() * 8f;
+                    var pos = new Vector3(Mathf.Cos(a) * rad * 1.3f, Mathf.Sin(a) * rad, ((float)rng.NextDouble() - 0.5f) * RingStep);
+                    float size = 15f + (float)rng.NextDouble() * 9f;
+                    var cloud = Prim.Make(PrimitiveType.Quad, ring, pos, new Vector3(size, size, 1), puffMats[rng.Next(puffMats.Length)], "Cloud");
+                    cloud.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(-pos.y, -pos.x) * Mathf.Rad2Deg - 90 + ((float)rng.NextDouble() - 0.5f) * 50);
+                    cloud.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
                 rings.Add(ring);
             }
+            // thin wisps that streak through the play area to sell the speed
+            wispMat = Mats.NewFade(new Color(1, 1, 1, 0.22f), Gfx.CloudTex(1));
+            for (int i = 0; i < 30; i++)
+            {
+                float sz = 3f + (float)rng.NextDouble() * 4f;
+                var w = Prim.Make(PrimitiveType.Quad, root, new Vector3(((float)rng.NextDouble() - 0.5f) * 30, ((float)rng.NextDouble() - 0.5f) * 20, i * 6.5f), new Vector3(sz, sz, 1), wispMat, "Wisp");
+                w.localRotation = Quaternion.Euler(0, 0, (float)rng.NextDouble() * 360);
+                w.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                wisps.Add(w);
+            }
+            // wind streaks: thin lines of light running down the tunnel, brighter the faster you fall
+            streakMat = Mats.NewAdd(new Color(1, 1, 1, 0.1f), Tex.GlowTexture);
+            for (int i = 0; i < 44; i++)
+            {
+                float a = (float)rng.NextDouble() * Mathf.PI * 2, rad = 4.5f + (float)rng.NextDouble() * 9f;
+                var radial = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
+                var st = Prim.Make(PrimitiveType.Quad, root, radial * rad + new Vector3(0, 0, i * 4.5f), new Vector3(0.09f, 5f + (float)rng.NextDouble() * 6f, 1), streakMat, "WindStreak");
+                st.rotation = Quaternion.LookRotation(radial, Vector3.forward);
+                st.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                streaks.Add(st);
+            }
             g.Hud.SetBackdrop(g.SkyTexture, GameRoot.SkyUv, Color.white);
+            g.Hud.StartBackdropZoom(new Vector2(0.725f, 0.515f));     // the dark hole in the sky painting
+            g.Hud.StartBackdropOverlay(g.StormTexture, new Rect(0, 0.04f, 1, 0.56f), new Vector2(0.58f, 0.265f));   // the storm painting and its hole
             Atmosphere(0, 0);
         }
 
@@ -93,11 +122,12 @@ namespace Dreamscape
         {
             var rng = new System.Random(1207);
             Func<float> rnd = () => (float)rng.NextDouble();
-            float L = Tuning.L1Length, pieceAt = L * Tuning.L1OptionalPieceAt;
+            float L = Tuning.L1Length;
             specs.Clear();
             for (float d = 90; d < L - 80;)
             {
                 float p = d / L;
+                if (!Retry && d > L * Tuning.L1RevealAt - 20 && d < L * Tuning.L1RevealAt + 75) { d += 12; continue; }   // room for the clock to appear
                 int n = 2 + (p > 0.25f ? 1 : 0) + (p > 0.5f ? 1 : 0) + (p > 0.75f && rnd() < 0.7f ? 1 : 0);
                 var placed = new List<Vector2>();
                 for (int i = 0; i < n; i++)
@@ -123,8 +153,6 @@ namespace Dreamscape
                 }
                 d += Mathf.Lerp(Tuning.L1WaveGapStart, Tuning.L1WaveGapEnd, p) * (0.85f + 0.3f * rnd());
             }
-            // the bonus clock piece: off in a corner, out of the way
-            specs.Add(new Spec { Z = pieceAt, X = Tuning.L1HalfWidth - 0.9f, Y = -Tuning.L1HalfHeight + 0.8f, Model = "ClockPiece", Size = 1.7f, Piece = 1 });
             specs.Sort((a, b) => a.Z.CompareTo(b.Z));
             nextSpec = 0;
         }
@@ -151,6 +179,8 @@ namespace Dreamscape
             else
             {
                 o.T = Models.Spawn(s.Model, root, s.Size, true, out half, true);
+                o.Rig = new ToyRig(o.T, s.Z);
+                o.Scary = s.Model.Contains("nightmare");
                 o.Half = half * 0.72f;
                 o.T.rotation = Quaternion.Euler(-20 + (s.Z * 37 % 40), Tuning.ModelYawTowardCamera + (s.Z * 53 % 60) - 30, (s.Z * 17 % 30) - 15);
                 o.Spin = 12 + s.Z % 20; o.SpinAxis = Vector3.up;
@@ -168,8 +198,18 @@ namespace Dreamscape
             g.SetAtmosphere(fog, Mathf.Lerp(70, 35, s), Mathf.Lerp(175, 120, s),
                 Color.Lerp(new Color(0.86f, 0.8f, 0.92f), new Color(0.3f, 0.29f, 0.45f), s) * (1 - hole * 0.7f),
                 Color.Lerp(new Color(1f, 0.95f, 0.9f), new Color(0.6f, 0.65f, 1f), s), Mathf.Lerp(0.9f, 0.45f, s), new Vector3(35, -25, 0));
-            g.Hud.TintBackdrop(Color.Lerp(Color.Lerp(Color.white, new Color(0.3f, 0.28f, 0.44f), s), Color.black, hole));
-            for (int i = 0; i < 6; i++) puffMats[i].SetColor("_BaseColor", Color.Lerp(Color.Lerp(DreamPuffs[i], StormPuffs[i], s), Color.black, hole * 0.85f));
+            if (g.StormTexture != null)
+            {
+                // cross-fade from the dream sky painting to the storm sky painting
+                g.Hud.SetOverlayBlend(s);
+                g.Hud.TintBackdrop(Color.Lerp(Color.white, Color.black, hole));
+            }
+            else g.Hud.TintBackdrop(Color.Lerp(Color.Lerp(Color.white, new Color(0.3f, 0.28f, 0.44f), s), Color.black, hole));
+            Color tint = Color.Lerp(Color.Lerp(Color.white, new Color(0.3f, 0.29f, 0.43f), s), Color.black, hole * 0.9f);
+            for (int i = 0; i < puffMats.Length; i++) puffMats[i].SetColor("_BaseColor", tint);
+            wispMat.SetColor("_BaseColor", new Color(tint.r, tint.g, tint.b, 0.22f));
+            g.Post.Set(Mathf.Lerp(0.55f, 0.9f, s), Mathf.Lerp(0.18f, 0.42f, s), Mathf.Lerp(12, -22, s), Mathf.Lerp(4, 16, s), Color.Lerp(new Color(1f, 0.98f, 0.96f), new Color(0.86f, 0.9f, 1f), s), 0);
+            g.Sfx.LoopB("wind", Mathf.Clamp01(0.25f + Speed / 26f) * (1 - hole));
             if (s > 0.2f && hole < 0.5f)
             {
                 lightningIn -= Time.deltaTime;
@@ -198,14 +238,23 @@ namespace Dreamscape
             bob += dt;
             player.position = new Vector3(Px, Py + Mathf.Sin(bob * 2.1f) * 0.12f, Z);
             // skydiving pose: tipped forward into the fall, banking with movement, blinking while hurt
-            model.localRotation = Quaternion.Euler(14 - vy * 2.2f, 0, -vx * 3.5f + Mathf.Sin(bob * 1.3f) * 4) * Quaternion.Euler(0, Tuning.ModelYawTowardCamera + 180, 0);
+            model.localRotation = Quaternion.Euler(10 - vy * 2.2f, 0, -vx * 3.5f + Mathf.Sin(bob * 1.3f) * 4) * Quaternion.Euler(0, Tuning.ModelYawTowardCamera + 180, 0);
+            hero.Skydive(dt, vx / Tuning.L1MoveSpeed, vy / Tuning.L1MoveSpeed);
             model.gameObject.SetActive(!g.Invulnerable || Mathf.Repeat(g.InvulnLeft * 12, 1) > 0.4f);
 
             g.Cam.transform.position = new Vector3(Px * 0.55f, Py * 0.55f + 0.9f, Z - 7.5f);
             g.Cam.transform.rotation = Quaternion.Euler(3 - vy * 0.25f, vx * 0.3f, -vx * 0.5f);
-            g.Cam.fieldOfView = Mathf.Lerp(g.Cam.fieldOfView, In.Fast && control ? 70 : 60, dt * 4);
+            float rush = Mathf.InverseLerp(Tuning.L1SpeedStart, Tuning.L1SpeedEnd, speed);
+            g.Cam.fieldOfView = Mathf.Lerp(g.Cam.fieldOfView, Mathf.Lerp(58, 74, rush), dt * 2);
+            g.Hud.TickBackdropZoom(dt, speed / 48f);
+            streakMat.SetColor("_BaseColor", new Color(1, 1, 1, Mathf.Lerp(0.06f, 0.32f, rush)));
             g.ApplyShake();
 
+            foreach (var w in wisps)
+                if (w.position.z < Z - 9) w.position = new Vector3(UnityEngine.Random.Range(-15f, 15f), UnityEngine.Random.Range(-10f, 10f), Z + 150 + UnityEngine.Random.Range(0f, 45f));
+            foreach (var st in streaks)
+                if (st.position.z < Z - 8) st.position += new Vector3(0, 0, 44 * 4.5f);
+            for (int i = 0; i < rings.Count; i++) rings[i].Rotate(0, 0, (i % 2 == 0 ? 5f : -4f) * dt);   // the tunnel slowly churns
             foreach (var r in rings)
                 if (r.position.z < Z - 16)
                 {
@@ -224,6 +273,12 @@ namespace Dreamscape
                 if (Mathf.Abs(o.Pos.y) > Tuning.L1HalfHeight) o.Vel.y = -Mathf.Sign(o.Pos.y) * Mathf.Abs(o.Vel.y);
                 o.T.position = o.Pos;
                 o.T.Rotate(o.SpinAxis, o.Spin * dt, Space.World);
+                if (o.Rig != null) o.Rig.Tick(dt, o.Scary, Mathf.Clamp01(1 - (o.Pos.z - Z) / 30f));
+                if (!o.Passed && o.Pos.z < Z)
+                {
+                    o.Passed = true;   // near miss
+                    if (o.Piece < 0 && !o.Dead && Mathf.Abs(o.Pos.x - Px) < o.Half.x + 3 && Mathf.Abs(o.Pos.y - Py) < o.Half.y + 3) g.Sfx.Play("whoosh", 0.5f, UnityEngine.Random.Range(0.6f, 0.9f));
+                }
                 if (o.Pos.z < Z - 14) { UnityEngine.Object.Destroy(o.T.gameObject); Obs.RemoveAt(i); continue; }
                 if (o.Dead) continue;
                 bool zHit = o.Pos.z + o.Half.z + ph.z >= prevZ && o.Pos.z - o.Half.z - ph.z <= Z;
@@ -232,16 +287,17 @@ namespace Dreamscape
                     if (o.Piece >= 0)
                     {
                         o.Dead = true;
-                        g.Fx.Burst(o.Pos, Mats.NewEmissive(new Color(1, 0.85f, 0.4f), new Color(3, 2.2f, 0.8f)), 14, 6, 0.25f, 0.8f, 0);
+                        g.Sparks.Burst(o.Pos, g.Gold, 22, 7, 0.5f, 0.9f, 0);
                         o.T.gameObject.SetActive(false);
-                        g.AwardPiece(o.Piece, "Bonus clock piece found!  +" + Tuning.ScoreOptionalPiece);
+                        g.AwardPiece(o.Piece, "Clock piece recovered");
                     }
                     else if (g.Damage(o.Damage, o.T.name))
                     {
                         o.Dead = true;
                         o.Vel += new Vector3((o.Pos.x - Px) * 3, (o.Pos.y - Py) * 3, 6);
                         o.Spin = 260;
-                        g.Fx.Burst(player.position, Mats.Lit(Color.white), 8, 5, 0.25f, 0.6f, 0);
+                        hero.Hit();
+                        g.Sparks.Burst(player.position, g.Gold, 10, 6, 0.4f, 0.5f, 0);
                     }
                 }
             }
@@ -253,65 +309,71 @@ namespace Dreamscape
             g.Mark("level1_intro");
             g.Sfx.Loop("dream", 0.45f);
             g.Hud.ShowHud(false);
-            Func<bool> skip = () => In.ConfirmDown || In.ClickDown;
-            Action<float> drift = dt => { Step(dt, 4f, true); Atmosphere(0, 0); };
+            Action<float> drift = dt => { Step(dt, Tuning.L1SpeedStart * 0.8f, true); Atmosphere(0, 0); };
             g.StartCoroutine(g.Hud.FadeTo(Color.black, 0, 1.5f));
-            if (!Retry)
-            {
-                yield return GameRoot.Wait(1.2f, drift);
-                g.Hud.Message("You are falling… slowly. Weightless.", 3.5f, 54);
-                yield return GameRoot.Wait(3.8f, drift, skip);
+            yield return GameRoot.Wait(1.0f, drift);
 
-                // the broken alarm clock appears
-                Vector3 half;
-                var clock = Models.Spawn("BrokenClock", root, 6.5f, true, out half, true);
-                clock.rotation = Quaternion.Euler(0, Tuning.ModelYawTowardCamera, 0);
-                g.Sfx.Play("thunder", 0.7f);
-                g.Shake(0.3f, 0.6f);
-                g.Hud.Flash(Color.white, 0.5f);
-                float t = 0;
-                Action<float> withClock = dt =>
-                {
-                    drift(dt);
-                    t += dt;
-                    clock.position = new Vector3(0, 0.6f + Mathf.Sin(t * 1.5f) * 0.2f, Z + 13);
-                    clock.localScale = Vector3.one * Mathf.SmoothStep(0, 1, t * 1.6f);
-                    clock.rotation = Quaternion.Euler(Mathf.Sin(t * 0.9f) * 6, Tuning.ModelYawTowardCamera + Mathf.Sin(t * 0.7f) * 10, 0);
-                };
-                yield return GameRoot.Wait(1.0f, withClock);
-                g.Mark("level1_clock");
-                g.Hud.Message("“Find the missing pieces.\nRepair the clock to wake up.”", 5f, 60);
-                yield return GameRoot.Wait(5.2f, withClock, skip);
-                g.Hud.Message("", 0);
-                g.Fx.Burst(clock.position, Mats.Lit(new Color(0.9f, 0.7f, 0.3f)), 24, 9, 0.35f, 1f, 0);
-                g.Sfx.Play("whoosh");
-                UnityEngine.Object.Destroy(clock.gameObject);
-            }
-            else yield return GameRoot.Wait(0.8f, drift);
-
-            // controls card (the fall keeps drifting behind it)
+            // controls first (the fall keeps drifting behind the card)
             var cardDone = false;
             g.StartCoroutine(CardThen(() => cardDone = true));
             while (!cardDone) { drift(Time.deltaTime); yield return null; }
 
-            // ---- play ----
-            StartZ = Z + 40;
+            // ---- play: starts gentle, with only the friendly dream objects and no stated goal ----
+            StartZ = Z + 45;
             Generate();
             Playing = true;
             g.Hud.ShowHud(true);
+            g.Hud.ShowPieces(Retry);        // the clock-piece bar appears when the story reveals it
+            if (!Retry) g.Hud.Message("You are falling… slowly. Weightless.", 7.5f, 54);
             g.Mark("level1_play");
-            bool hinted = false;
-            float pieceZ = StartZ + Tuning.L1Length * Tuning.L1OptionalPieceAt;
+            bool revealed = Retry;
+            Transform clock = null;
+            float clockT = 0;
             while (Z < StartZ + Tuning.L1Length && g.Hearts > 0)
             {
-                float p = Progress;
-                float speed = Mathf.Lerp(Tuning.L1SpeedStart, Tuning.L1SpeedEnd, p) * (In.Fast ? Tuning.L1FastMultiplier : 1f);
-                Step(Time.deltaTime, speed, true);
+                float p = Progress, dt = Time.deltaTime;
+                Step(dt, Mathf.Lerp(Tuning.L1SpeedStart, Tuning.L1SpeedEnd, p), true);     // speeds up by itself, no player control
                 Atmosphere(p, 0);
-                g.Hud.SetProgress(p, g.Score);
-                if (!hinted && Z > pieceZ - 150 && !g.Pieces[1]) { hinted = true; g.Hud.Toast("Something glimmers off to the side…", 3f); }
+                g.Hud.SetProgress(p);
+
+                if (!revealed && p >= Tuning.L1RevealAt)
+                {
+                    // the sky starts to turn: the broken alarm clock appears and the objective is given
+                    revealed = true;
+                    Vector3 half;
+                    clock = Models.Spawn("BrokenClock", root, 6.5f, true, out half, true);
+                    clock.localScale = Vector3.zero;
+                    clockT = 0;
+                    g.Sfx.Play("thunder", 0.8f);
+                    g.Shake(0.35f, 0.7f);
+                    g.Hud.Flash(Color.white, 0.55f);
+                    g.Hud.Message("“Collect the four pieces.\nRepair the clock to wake up.”", 5.5f, 60);
+                    g.Hud.ShowPieces(true);
+                    g.Mark("level1_clock");
+                }
+                if (clock != null)
+                {
+                    clockT += dt;
+                    clock.position = new Vector3(0, 0.6f + Mathf.Sin(clockT * 1.5f) * 0.2f, Z + 13);
+                    clock.localScale = Vector3.one * Mathf.SmoothStep(0, 1, clockT * 1.6f);
+                    clock.rotation = Quaternion.Euler(Mathf.Sin(clockT * 0.9f) * 6, Tuning.ModelYawTowardCamera + Mathf.Sin(clockT * 0.7f) * 10, 0);
+                    if (clockT > 6f)
+                    {
+                        g.Sparks.Burst(clock.position, g.Gold, 30, 10, 0.7f, 1f, 0);
+                        g.Sfx.Play("whoosh");
+                        UnityEngine.Object.Destroy(clock.gameObject);
+                        clock = null;
+                    }
+                }
+                if (!g.Pieces[0] && p >= Tuning.PieceAtProgress)
+                {
+                    // halfway: the first clock piece of the level is awarded automatically
+                    g.Sparks.Burst(player.position, g.Gold, 28, 8, 0.6f, 1f, 0);
+                    g.AwardPiece(0, "Clock piece recovered  (1 of 4)");
+                }
                 yield return null;
             }
+            if (clock != null) UnityEngine.Object.Destroy(clock.gameObject);
 
             if (g.Hearts <= 0)
             {
@@ -328,13 +390,14 @@ namespace Dreamscape
             float e = 0;
             yield return GameRoot.Wait(2.2f, dt => { e += dt; Step(dt, 18f, false); Atmosphere(1, e / 2f); g.Hud.SetFade(Color.black, Mathf.Clamp01(e / 1.8f)); });
             g.Hud.SetFade(Color.black, 1);
-            g.AwardPiece(0, "Clock piece recovered  (1 of 2)");
+            g.AwardPiece(1, "Clock piece recovered  (2 of 4)");
             Completed = true;
         }
 
         IEnumerator CardThen(Action done)
         {
-            yield return g.Hud.ControlsCard("Level 1 — The Dream", new[] { "W A S D", "SPACE", "ESC" }, new[] { "Steer as you fall", "Fall faster", "Pause" });
+            yield return g.Hud.ControlsCard("Level 1 — The Dream", new[] { "W A S D", "ESC" }, new[] { "Move up, left, down, right", "Pause" },
+                new[] { "Avoid everything in your way. Bigger things cost more hearts.", "Lose all five hearts and the level starts over.", "You fall faster and faster the deeper you go." });
             done();
         }
     }

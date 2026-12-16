@@ -7,13 +7,14 @@ namespace Dreamscape
     /// <summary>
     /// Self-test bot. Launch the built game with:
     ///   Dreamscape -autotest full|idle|idle2|nobonus  [-shots &lt;folder&gt;] [-speed 3]
-    ///   (idle = never touches the controls; idle2 = plays Level 1, then stands still in Level 2)
+    ///   (idle = never touches the controls; idle2 = plays Level 1, then stands still in Level 2; ending = only the waking-up scene)
     /// It plays both levels by itself, saves screenshots, logs "[DS] ..." lines and quits at the end.
     /// Does nothing in a normal launch.
     /// </summary>
     public class AutoPlay : MonoBehaviour
     {
         static AutoPlay I;
+        public static string Mode { get { return I != null ? I.mode : null; } }
         GameRoot g;
         string mode, shotDir;
         int shotIndex, deaths;

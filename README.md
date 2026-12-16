@@ -13,10 +13,10 @@ Open the project in Unity, open `Assets/Scenes/Main.unity`, press Play. Or run `
 | Move | W A S D | A / D |
 | Jump | – | W |
 | Slide | – | S |
-| Faster | SPACE (fall faster) | SPACE (run faster) |
+| Faster | – (speeds up by itself) | SPACE (run faster) |
 | Pause | ESC | ESC |
 
-Five hearts per level. Small objects cost one heart, big ones two. Finishing each level awards a clock piece; each level also hides one bonus piece worth extra points. In Level 2 a hit slows you down and the collapsing floor closes in — two hits in quick succession and it catches you.
+Five hearts per level. Small objects cost one heart, big ones two. Each level awards two clock pieces automatically: one halfway through and one at the end, four in total. There is no score; the goal is to finish the story. In Level 2 a hit slows you down and the collapsing floor closes in; a second hit within about two seconds and it catches you. Level 1 speeds up by itself and takes about 2:20. Level 2 takes about 2:15 at normal speed, or 1:30 holding SPACE the whole way.
 
 ## Where things are
 
@@ -27,7 +27,10 @@ Five hearts per level. Small objects cost one heart, big ones two. Finishing eac
 | `Assets/Scripts/Level1.cs` | The fall: cloud tunnel, obstacle waves, storm transition |
 | `Assets/Scripts/Level2.cs` | The run: path, collapse, falling obstacles, final platform, clock repair |
 | `Assets/Scripts/Hud.cs` | Hearts, clock pieces, messages, menus, backdrop paintings |
-| `Assets/Scripts/Sfx.cs` | Sound (synthesized placeholders, replaceable per clip) |
+| `Assets/Scripts/Sfx.cs` | Sound playback: recorded clips with random variations, two loop layers |
+| `Assets/Scripts/Rigs.cs` | Skeleton-free animation for the hero (run, jump, slide, skydive, hit, cheer) and monsters |
+| `Assets/Scripts/Gfx.cs` | Generated cloud sprites, stone textures, rock meshes, post-processing |
+| `Assets/Resources/Audio` | Recorded CC0 clips; sources in `CREDITS.md` |
 | `Assets/Scripts/AutoPlay.cs` | Self-playing test bot |
 | `Assets/Resources/Models` | FBX converted from the art team's `.blend` files |
 | `Assets/Resources/Art` | Title screen, Level 1 sky, Level 2 cave, end-screen paintings |
@@ -39,11 +42,13 @@ Levels are built in code from a fixed seed, so the scene only holds one `Game` o
 
 - **Models:** drop the new `.blend` into `_DriveSource` (same file name) and run `Tools/convert_models.sh`. It needs Blender installed; it strips cameras, lights and backdrop planes, merges the meshes and writes FBX into `Assets/Resources/Models`.
 - **Paintings:** replace the PNG in `Assets/Resources/Art`, keeping the name.
-- **Sound:** add a clip at `Assets/Resources/Audio/<name>` — `hit`, `land`, `pickup`, `jump`, `slide`, `whoosh`, `thunder`, `crumble`, `tick`, `click`, `alarm`, `dream` (loop), `nightmare` (loop). It replaces the placeholder of the same name.
+- **Sound:** replace a clip in `Assets/Resources/Audio`, keeping its name. `name_1`, `name_2` … are random variations of one sound. Loops: `dream`, `wind`, `nightmare`, `rumble`. To re-cut everything from the source recordings: `Tools/fetch_audio_sources.py` then `Tools/build_audio.py` (needs ffmpeg).
+- **Cloud, mist and stone textures:** paint over the PNGs in `Assets/Resources/Art/Generated`; Setup only regenerates files that are missing.
+- **Animation:** models are exported as named parts (hero: Head, Body, ArmL, ArmR, LegL, LegR; toys: Head, Body) and posed in `Rigs.cs`. Keep limbs as separate objects in Blender, and name the head object `Head`.
 
 ## Placeholders still to design
 
-Bedroom (opening and ending), pillows, razor blades, stone path and cave scenery, cloud tunnel, clock hands on the repaired clock, all sound and music, UI skin and font, and character animation (the hero model has no rig, so it is posed in code).
+Bedroom (opening and ending), pillows, razor blades, clock hands on the repaired clock, UI skin and font. Clouds, stone and rocks are generated stand-ins. Audio is CC0 stand-in recordings picked by description. Characters have no skeletons, so animation is done by rotating separate parts in code.
 
 ## Build and test
 

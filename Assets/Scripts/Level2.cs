@@ -34,10 +34,20 @@ namespace Dreamscape
         readonly HashSet<int> gapRows = new HashSet<int>();
         public readonly List<float> GapStarts = new List<float>();
         Material[] stone;
-        Material dust, bladeMat, bladeEdge, shadowMat;
+        Material dust, bladeMat, bladeEdge, shadowMat, mistMat, emberMat, beaconMat;
+        readonly List<Transform> mist = new List<Transform>();
+        readonly List<Transform> embers = new List<Transform>();
+        Transform abyss, beacon;
+        Light lantern;
+        HeroRig hero;
+        Transform runner;          // the art team's rigged run cycle, shown while running on the ground
+        Animation runAnim;
+        float flailT;
+        int lastHalfStep;
+        float stepIn, crumbleSfxIn, snarlIn;
         int nextSpec, endRow;
         float vy, slideT, stunT, pressure, gap, crumbleIn, runBob, lift;
-        bool grounded = true, inGapFall;
+        bool grounded = true, inGapFall, cheering;
         public float Z, Px, Py, StartZ, EndZ, Speed;
         public bool Playing, Completed, Sliding;
         public bool Retry;   // true after a game over: skip the story beats
@@ -54,41 +64,121 @@ namespace Dreamscape
             player.SetParent(root, false);
             Vector3 half;
             model = Models.Spawn("Character", player, 1.7f, false, out half);
-            stone = new[] { Mats.NewLit(new Color(0.2f, 0.2f, 0.24f)), Mats.NewLit(new Color(0.16f, 0.16f, 0.2f)), Mats.NewLit(new Color(0.24f, 0.23f, 0.28f)) };
+            hero = new HeroRig(model);
+            if (Models.Has("CharacterRunning"))
+            {
+                runner = Models.Spawn("CharacterRunning", player, 1.7f, false, out half);
+                runAnim = runner.GetComponentInChildren<Animation>();
+                if (runAnim == null) { UnityEngine.Object.Destroy(runner.gameObject); runner = null; }
+                else { foreach (AnimationState st in runAnim) st.wrapMode = WrapMode.Loop; runAnim.Play(); }
+            }
+            // worn stone (texture baked by Dreamscape > Setup Project), in three tints
+            var stoneBase = Resources.Load<Material>("Materials/Stone");
+            Color[] tints = { new Color(0.78f, 0.78f, 0.9f), new Color(0.62f, 0.62f, 0.76f), new Color(0.9f, 0.88f, 1f) };
+            stone = new Material[3];
+            for (int i = 0; i < 3; i++)
+            {
+                if (stoneBase != null) { stone[i] = new Material(stoneBase); stone[i].SetColor("_BaseColor", tints[i]); }
+                else stone[i] = Mats.NewLit(tints[i] * 0.3f);
+            }
             dust = Mats.NewLit(new Color(0.3f, 0.29f, 0.34f));
             bladeMat = Mats.NewLit(new Color(0.55f, 0.56f, 0.6f), 0.8f);
-            bladeEdge = Mats.NewEmissive(new Color(0.4f, 0.02f, 0.02f), new Color(2.5f, 0.1f, 0.1f));
+            bladeEdge = Mats.NewEmissive(new Color(0.4f, 0.02f, 0.02f), new Color(4f, 0.15f, 0.15f));
             shadowMat = Mats.NewFade(new Color(0, 0, 0, 0.55f), Tex.GlowTexture);
+            mistMat = Mats.NewFade(new Color(0.5f, 0.53f, 0.66f, 0.3f), Gfx.MistTex);
+            emberMat = Mats.NewAdd(new Color(1f, 0.38f, 0.14f, 0.9f), Tex.GlowTexture);
+            beaconMat = Mats.NewAdd(new Color(1f, 0.82f, 0.5f, 0.5f), Tex.GlowTexture);
 
             StartZ = 20; EndZ = StartZ + Tuning.L2Length; endRow = Mathf.FloorToInt(EndZ / RowDepth);
             Generate();
             var rng = new System.Random(5);
+            System.Func<float> rnd = () => (float)rng.NextDouble();
             for (int i = 0; i < RowCount; i++)
             {
                 var row = new Row { T = new GameObject("Row").transform };
                 row.T.SetParent(root, false);
                 for (int k = 0; k < 3; k++)
-                    Prim.Make(PrimitiveType.Cube, row.T, new Vector3(LaneX[k], -0.3f + ((float)rng.NextDouble() - 0.5f) * 0.07f, RowDepth * 0.5f),
-                        new Vector3(1.96f, 0.6f, RowDepth - 0.05f), stone[rng.Next(3)], "Slab");
+                {
+                    // uneven, slightly tilted slabs
+                    var slab = Prim.Make(PrimitiveType.Cube, row.T, new Vector3(LaneX[k], -0.3f + (rnd() - 0.5f) * 0.1f, RowDepth * 0.5f),
+                        new Vector3(1.95f, 0.6f, RowDepth - 0.06f), stone[rng.Next(3)], "Slab");
+                    slab.localRotation = Quaternion.Euler((rnd() - 0.5f) * 3.5f, rng.Next(4) * 90, (rnd() - 0.5f) * 3.5f);
+                }
+                // broken stones along both edges
+                for (int side = -1; side <= 1; side += 2)
+                    if (rnd() < 0.7f)
+                    {
+                        float sz = 0.25f + rnd() * 0.45f;
+                        var rock = Gfx.MeshObject(Gfx.Rock(rng.Next(5)), row.T, new Vector3(side * (3.05f + rnd() * 0.25f), -0.25f + rnd() * 0.2f, rnd() * RowDepth), new Vector3(sz, sz * 0.8f, sz * 1.2f), stone[rng.Next(3)], "EdgeRock");
+                        rock.localRotation = Quaternion.Euler(rnd() * 360, rnd() * 360, 0);
+                    }
                 rows.Add(row);
                 PlaceRow(row, i - 8);
             }
-            // rock spires and stalactites in the mist
-            for (int i = 0; i < 44; i++)
+            // jagged spires rising out of the mist, stalactites above, drifting rubble
+            for (int i = 0; i < 54; i++)
             {
-                bool ceiling = i % 4 == 3;
-                float side = i % 2 == 0 ? -1 : 1, h = 8 + (float)rng.NextDouble() * 22;
-                var t = Prim.Make(ceiling ? PrimitiveType.Capsule : PrimitiveType.Cube, root, Vector3.zero,
-                    ceiling ? new Vector3(2.2f, 5 + (float)rng.NextDouble() * 5, 2.2f) : new Vector3(3 + (float)rng.NextDouble() * 4, h, 3 + (float)rng.NextDouble() * 4), stone[i % 3], ceiling ? "Stalactite" : "Spire");
-                t.position = new Vector3(ceiling ? ((float)rng.NextDouble() - 0.5f) * 34 : side * (11 + (float)rng.NextDouble() * 18), ceiling ? 16 + (float)rng.NextDouble() * 4 : -4 + (float)rng.NextDouble() * 8 - h * 0.5f, i * 4.5f);
-                if (!ceiling) t.rotation = Quaternion.Euler((float)rng.NextDouble() * 12 - 6, (float)rng.NextDouble() * 90, (float)rng.NextDouble() * 12 - 6);
+                int kind = i % 6 == 5 ? 2 : i % 3 == 2 ? 1 : 0;     // 0 spire, 1 stalactite, 2 floating rubble
+                float side = i % 2 == 0 ? -1 : 1, h = 9 + rnd() * 20, w = 2.2f + rnd() * 3.2f;
+                Transform t;
+                if (kind == 0)
+                {
+                    t = Gfx.MeshObject(Gfx.Rock(rng.Next(4), 0.3f, 0.8f), root, Vector3.zero, new Vector3(w, h, w), stone[i % 3], "Spire");
+                    t.position = new Vector3(side * (9 + rnd() * 20), -6 + rnd() * 9 - h, i * 3.7f);
+                    t.rotation = Quaternion.Euler((rnd() - 0.5f) * 14, rnd() * 360, (rnd() - 0.5f) * 14);
+                }
+                else if (kind == 1)
+                {
+                    t = Gfx.MeshObject(Gfx.Rock(rng.Next(4), 0.3f, 0.8f), root, Vector3.zero, new Vector3(w * 0.7f, 4 + rnd() * 6, w * 0.7f), stone[i % 3], "Stalactite");
+                    t.position = new Vector3((rnd() - 0.5f) * 40, 19 + rnd() * 5, i * 3.7f);
+                    t.rotation = Quaternion.Euler(180 + (rnd() - 0.5f) * 10, rnd() * 360, 0);
+                }
+                else
+                {
+                    float sz = 0.6f + rnd() * 1.0f;
+                    t = Gfx.MeshObject(Gfx.Rock(rng.Next(5)), root, Vector3.zero, new Vector3(sz * 1.5f, sz * 0.6f, sz * 1.3f), stone[i % 3], "Rubble");
+                    t.position = new Vector3(side * (7.5f + rnd() * 7), -3 + rnd() * 7, i * 3.7f);
+                    t.rotation = Quaternion.Euler(rnd() * 40, rnd() * 360, rnd() * 40);
+                }
                 scenery.Add(t);
             }
+            // mist banks beside and below the path
+            for (int i = 0; i < 16; i++)
+            {
+                float side = i % 2 == 0 ? -1 : 1;
+                var m = Prim.Make(PrimitiveType.Quad, root, new Vector3(side * (21 + rnd() * 10), -5 + rnd() * 6, i * 11f), new Vector3(30 + rnd() * 12, 11 + rnd() * 6, 1), mistMat, "Mist");
+                m.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mist.Add(m);
+            }
+            // a dull red glow far below, embers drifting up, and a lantern glow on the hero
+            abyss = Prim.Make(PrimitiveType.Quad, root, Vector3.zero, new Vector3(150, 150, 1), Mats.NewAdd(new Color(0.55f, 0.07f, 0.05f, 0.55f), Tex.GlowTexture), "AbyssGlow");
+            abyss.rotation = Quaternion.Euler(90, 0, 0);
+            abyss.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            for (int i = 0; i < 46; i++)
+            {
+                float sz = 0.06f + rnd() * 0.16f;
+                var e = Prim.Make(PrimitiveType.Quad, root, new Vector3((rnd() - 0.5f) * 30, -6 + rnd() * 14, rnd() * 70), Vector3.one * sz, emberMat, "Ember");
+                e.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                embers.Add(e);
+            }
+            var lg = new GameObject("Lantern", typeof(Light));
+            lg.transform.SetParent(root, false);
+            lantern = lg.GetComponent<Light>();
+            lantern.type = LightType.Point; lantern.color = new Color(0.72f, 0.74f, 1f); lantern.range = 17; lantern.intensity = 9; lantern.shadows = LightShadows.None;
+            // the clock, glowing through the dark at the end of the path
+            beacon = Prim.Make(PrimitiveType.Quad, root, Vector3.zero, Vector3.one * 10, beaconMat, "ClockBeacon");
+            beacon.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
             // the final platform and the broken clock
             platform = new GameObject("FinalPlatform").transform;
             platform.SetParent(root, false);
             platform.position = new Vector3(0, 0, EndZ + 11);
             Prim.Make(PrimitiveType.Cylinder, platform, new Vector3(0, -0.3f, 0), new Vector3(20, 0.3f, 20), stone[2], "Platform");
+            for (int i = 0; i < 14; i++)
+            {
+                float a = i / 14f * Mathf.PI * 2, sz = 0.6f + rnd() * 0.9f;
+                Gfx.MeshObject(Gfx.Rock(rng.Next(5)), platform, new Vector3(Mathf.Cos(a) * 10.2f, -0.2f, Mathf.Sin(a) * 10.2f), new Vector3(sz, sz * 0.7f, sz), stone[i % 3], "RimRock").localRotation = Quaternion.Euler(rnd() * 360, rnd() * 360, 0);
+            }
             var clock = Models.Spawn("BrokenClock", platform, 7f, true, out half, true);
             clock.name = "BrokenClock";
             clock.localPosition = new Vector3(0, 4.4f, 6.5f);
@@ -106,6 +196,10 @@ namespace Dreamscape
             g.SetAtmosphere(Color.Lerp(new Color(0.13f, 0.14f, 0.18f), new Color(0.84f, 0.73f, 0.96f), lift), Mathf.Lerp(22, 60, lift), Mathf.Lerp(95, 170, lift),
                 Color.Lerp(new Color(0.34f, 0.33f, 0.45f), new Color(0.86f, 0.8f, 0.92f), lift),
                 Color.Lerp(new Color(0.6f, 0.62f, 0.9f), new Color(1f, 0.95f, 0.9f), lift), Mathf.Lerp(0.7f, 1.0f, lift), new Vector3(50, -20, 0));
+            g.Post.Set(Mathf.Lerp(1.1f, 0.55f, lift), Mathf.Lerp(0.46f, 0.18f, lift), Mathf.Lerp(-18, 12, lift), Mathf.Lerp(18, 4, lift), Color.Lerp(new Color(0.84f, 0.88f, 1f), Color.white, lift), 0);
+            if (lantern != null) lantern.intensity = 9 * (1 - lift);
+            mistMat.SetColor("_BaseColor", new Color(0.5f, 0.53f, 0.66f, 0.3f * (1 - lift)));
+            emberMat.SetColor("_BaseColor", new Color(1f, 0.38f, 0.14f, 0.9f * (1 - lift)));
         }
 
         void AddGap(float z)
@@ -120,21 +214,10 @@ namespace Dreamscape
         {
             var rng = new System.Random(730);
             Func<float> rnd = () => (float)rng.NextDouble();
-            float L = Tuning.L2Length, pieceAt = L * Tuning.L2OptionalPieceAt;
-            bool piecePlaced = false;
+            float L = Tuning.L2Length;
             for (float d = 45; d < L - 60;)
             {
                 float p = d / L;
-                if (!piecePlaced && d >= pieceAt)
-                {
-                    // bonus piece: tucked behind a monster on the right, floating above rubble - swerve and jump
-                    piecePlaced = true;
-                    specs.Add(new Spec { Z = d, X = LaneX[2], Kind = Block, Model = Monsters[rng.Next(4)], Size = 3.3f, Damage = Tuning.BigDamage, Piece = -1 });
-                    specs.Add(new Spec { Z = d + 9, X = LaneX[2], Kind = Low, Damage = Tuning.SmallDamage, Piece = -1 });
-                    specs.Add(new Spec { Z = d + 9, X = LaneX[2] + 0.3f, Y = 3.1f, Kind = Pickup, Piece = 2 });
-                    d += 26;
-                    continue;
-                }
                 int roll = rng.Next(100);
                 int kind = p < 0.12f ? (roll < 60 ? Block : Low) : roll < 38 ? Block : roll < 62 ? Low : roll < 84 ? High : Gap;
                 if (kind == Block)
@@ -181,7 +264,10 @@ namespace Dreamscape
             if (s.Kind == Block)
             {
                 o.T = Models.Spawn(s.Model, root, s.Size, false, out half);
-                o.T.rotation = Quaternion.Euler(0, Tuning.ModelYawTowardCamera + (s.Z * 31 % 30) - 15, 0);
+                o.Rig = new ToyRig(o.T, s.Z);
+                o.Scary = true;
+                o.Spin = Tuning.ModelYawTowardCamera + (s.Z * 31 % 30) - 15;     // resting yaw
+                o.T.rotation = Quaternion.Euler(0, o.Spin, 0);
                 o.Half = new Vector3(Mathf.Min(half.x, 0.95f), half.y, Mathf.Min(half.z, 0.8f));
                 o.RestY = 0; o.Pos.y = 0;
             }
@@ -257,13 +343,40 @@ namespace Dreamscape
             if (stunT > 0) stunT -= dt;
             pressure = Mathf.Max(0, pressure - dt / Tuning.PressureDecaySeconds);
 
-            // pose the (un-rigged) hero: bob while running, tuck for a jump, lie back for a slide
-            runBob += dt * speed * 1.1f;
+            // animate the hero: run cycle with footsteps, jump tuck, slide
+            runBob += dt * speed * 1.15f;
             player.position = new Vector3(Px, Py, Z);
-            float lean = Sliding ? -68 : (!grounded ? -14 : 9 + Mathf.Sin(runBob) * 3);
-            model.localRotation = Quaternion.Slerp(model.localRotation, Quaternion.Euler(lean, Tuning.ModelYawTowardCamera + 180, Mathf.Sin(runBob * 0.5f) * (grounded && !Sliding ? 5 : 0)), dt * 14);
-            model.localPosition = new Vector3(0, grounded && !Sliding ? Mathf.Abs(Mathf.Sin(runBob)) * 0.14f : (Sliding ? 0.25f : 0), 0);
-            model.gameObject.SetActive(!g.Invulnerable || Mathf.Repeat(g.InvulnLeft * 12, 1) > 0.4f);
+            bool moving = speed > 0.5f;
+            float lean = Sliding ? -62 : 0;
+            model.localRotation = Quaternion.Slerp(model.localRotation, Quaternion.Euler(lean, Tuning.ModelYawTowardCamera + 180 + (control ? In.X * 12 : 0), control ? -In.X * 6 : 0), dt * 14);
+            model.localPosition = new Vector3(0, grounded && !Sliding && moving ? Mathf.Abs(Mathf.Sin(runBob)) * 0.12f : (Sliding ? 0.22f : 0), 0);
+            if (Sliding) hero.Slide(dt);
+            else if (!grounded) hero.Jump(dt, Mathf.Clamp01(vy / 10f));
+            else if (moving)
+            {
+                if (hero.Run(dt, runBob, speed > Tuning.L2Speed + 1 ? 1 : 0) && Playing && runner == null) g.Sfx.Play("step", 0.5f, UnityEngine.Random.Range(0.92f, 1.08f));
+            }
+            else if (cheering) hero.Cheer(dt);
+            else hero.Idle(dt);
+            // on the ground and running: show the rigged run cycle. Jumps, slides, hits and standing use the posed model.
+            flailT -= dt;
+            bool visible = !g.Invulnerable || Mathf.Repeat(g.InvulnLeft * 12, 1) > 0.4f;
+            bool useRunner = runner != null && grounded && !Sliding && moving && flailT <= 0;
+            if (runner != null)
+            {
+                runner.gameObject.SetActive(useRunner && visible);
+                runner.localRotation = Quaternion.Euler(0, Tuning.RunnerYaw + (control ? In.X * 14 : 0), control ? -In.X * 6 : 0);
+                if (useRunner)
+                    foreach (AnimationState st in runAnim)
+                    {
+                        st.speed = Tuning.RunnerAnimSpeed * speed / Tuning.L2Speed;
+                        int halfStep = Mathf.FloorToInt(st.normalizedTime * 2);
+                        if (halfStep != lastHalfStep) { lastHalfStep = halfStep; if (Playing) g.Sfx.Play("step", 0.5f, UnityEngine.Random.Range(0.92f, 1.08f)); }
+                        break;
+                    }
+            }
+            model.gameObject.SetActive(!useRunner && visible);
+            lantern.transform.position = new Vector3(Px, 2.9f + Py, Z - 0.8f);
 
             // fixed camera angle; it only shakes
             g.Cam.transform.position = new Vector3(Px * 0.35f, 3.3f + Py * 0.15f, Z - 6.6f);
@@ -285,15 +398,34 @@ namespace Dreamscape
                     row.Falling = true;
                     row.Spin = UnityEngine.Random.onUnitSphere * 120;
                     if (row.T.gameObject.activeSelf && UnityEngine.Random.value < 0.6f) g.Fx.Burst(row.T.position + new Vector3(UnityEngine.Random.Range(-2.5f, 2.5f), 0, 1), dust, 3, 3, 0.3f, 0.7f);
+                    if (crumbleSfxIn <= 0 && row.T.gameObject.activeSelf)
+                    {
+                        // real rock-fall recordings, louder the closer the edge is
+                        crumbleSfxIn = UnityEngine.Random.Range(0.28f, 0.6f);
+                        g.Sfx.Play("crumble", gap < 2.5f ? 0.85f : 0.4f, UnityEngine.Random.Range(0.8f, 1.15f));
+                    }
                 }
                 if (row.Falling) { row.V += 30 * dt; row.T.position += Vector3.down * row.V * dt; row.T.Rotate(row.Spin * dt); }
             }
-            if (Playing)
+            crumbleSfxIn -= dt;
+            g.Sfx.LoopB(Playing ? "rumble" : null, Playing ? Mathf.Lerp(0.95f, 0.4f, Mathf.InverseLerp(1.4f, 3.2f, gap)) : 0);
+            // scenery, mist, embers, the abyss glow and the clock beacon travel with the player
+            foreach (var m in mist)
             {
-                crumbleIn -= dt;
-                if (crumbleIn <= 0) { crumbleIn = 0.55f; g.Sfx.Play("crumble", gap < 3 ? 0.7f : 0.28f, UnityEngine.Random.Range(0.8f, 1.2f)); }
+                if (m.position.z < Z - 12) m.position += new Vector3(0, 0, 16 * 11f);
+                m.position += new Vector3(Mathf.Sin(Time.time * 0.2f + m.position.z) * 0.4f * dt, 0, 0);
             }
-            foreach (var t in scenery) if (t.position.z < Z - 20) t.position += new Vector3(0, 0, 44 * 4.5f);
+            foreach (var e in embers)
+            {
+                e.position += new Vector3(Mathf.Sin(Time.time * 1.3f + e.position.z) * 0.5f, 1.1f, 0) * dt;
+                if (e.position.z < Z - 6 || e.position.y > 9) e.position = new Vector3(UnityEngine.Random.Range(-15f, 15f), UnityEngine.Random.Range(-7f, -1f), Z + UnityEngine.Random.Range(4f, 70f));
+            }
+            abyss.position = new Vector3(0, -24, Z + 35);
+            float near = Mathf.InverseLerp(0, 1, Progress);
+            beacon.position = new Vector3(0, 5.5f, Mathf.Min(Z + 58, EndZ + 17));
+            beacon.localScale = Vector3.one * Mathf.Lerp(7, 26, near);
+            beaconMat.SetColor("_BaseColor", new Color(1f, 0.82f, 0.5f, Mathf.Lerp(0.35f, 0.8f, near) * (0.85f + 0.15f * Mathf.Sin(Time.time * 2)) * (1 - lift)));
+            foreach (var t in scenery) if (t.position.z < Z - 20) t.position += new Vector3(0, 0, 54 * 3.7f);
 
             if (!Playing) return;
             while (nextSpec < specs.Count && StartZ + specs[nextSpec].Z < Z + 62) Spawn(specs[nextSpec++]);
@@ -311,11 +443,25 @@ namespace Dreamscape
                     {
                         o.Landed = true;
                         float dist = o.Pos.z - Z;
-                        g.Sfx.Play("land", Mathf.Clamp01(1.2f - dist / 50f) * 0.8f, UnityEngine.Random.Range(0.8f, 1.1f));
+                        g.Sfx.Play(o.Kind == High ? "blade" : "land", Mathf.Clamp01(1.2f - dist / 50f) * 0.8f, UnityEngine.Random.Range(0.8f, 1.1f));
+                        o.Squash = 1;
                         if (o.Kind != High) { g.Fx.Burst(o.Pos, dust, 7, 5, 0.3f, 0.8f); g.Shake(0.12f, 0.2f); }
                     }
                 }
-                if (o.Kind == Pickup) { o.T.Rotate(0, o.Spin * dt, 0, Space.World); o.T.position = o.Pos + Vector3.up * Mathf.Sin(runBob * 0.2f) * 0.15f; }
+                if (o.Kind == Pickup) { o.T.Rotate(0, o.Spin * dt, 0, Space.World); o.T.position = o.Pos + Vector3.up * Mathf.Sin(Time.time * 2) * 0.15f; }
+                if (o.Landed && o.Kind == Block)
+                {
+                    // monsters: squash on landing, sway, twitch their heads, lean at the hero as they get close
+                    float dzm = o.Pos.z - Z, alert = Mathf.Clamp01(1 - dzm / 22f);
+                    o.Squash = Mathf.MoveTowards(o.Squash, 0, dt * 3);
+                    float sq = 1 - 0.28f * o.Squash * Mathf.Cos(o.Squash * 9);
+                    o.T.localScale = new Vector3(2 - sq, sq, 2 - sq);
+                    float tt = Time.time + o.Pos.z;
+                    o.T.rotation = Quaternion.Euler(-16 * alert * alert + Mathf.Sin(tt * 1.7f) * 2, 0, Mathf.Sin(tt * 1.1f) * 5) * Quaternion.Euler(0, o.Spin + Mathf.Clamp((Px - o.Pos.x) * -9, -30, 30) * alert, 0);
+                    if (o.Rig != null) o.Rig.Tick(dt, true, alert);
+                    if (alert > 0.45f && !o.Passed && dzm > 0) { o.Passed = true; g.Sfx.Play("monster", 0.7f, UnityEngine.Random.Range(0.85f, 1.1f)); }
+                }
+                if (o.Landed && o.Kind == High) o.T.rotation = Quaternion.Euler(0, 0, Mathf.Sin(Time.time * 2.2f + o.Pos.z) * 2.5f);
                 if (o.Pos.z < Z - 12)
                 {
                     if (o.Shadow != null) UnityEngine.Object.Destroy(o.Shadow.gameObject);
@@ -329,8 +475,8 @@ namespace Dreamscape
                     if (o.Kind == Pickup)
                     {
                         o.Dead = true; o.T.gameObject.SetActive(false);
-                        g.Fx.Burst(o.Pos, Mats.NewEmissive(new Color(1, 0.85f, 0.4f), new Color(3, 2.2f, 0.8f)), 14, 6, 0.25f, 0.8f, 0);
-                        g.AwardPiece(o.Piece, "Bonus clock piece found!  +" + Tuning.ScoreOptionalPiece);
+                        g.Sparks.Burst(o.Pos, g.Gold, 22, 7, 0.5f, 0.9f, 0);
+                        g.AwardPiece(o.Piece, "Clock piece recovered");
                     }
                     else if (g.Damage(o.Damage, o.T.name)) { o.Dead = true; Stun(); }
                 }
@@ -357,6 +503,8 @@ namespace Dreamscape
         {
             stunT = Tuning.StunSeconds;
             pressure += 1f;
+            hero.Hit();
+            flailT = 0.5f;
             g.Hud.Toast(Caught ? "" : "The floor is catching up!", 1.5f);
         }
 
@@ -391,14 +539,17 @@ namespace Dreamscape
             Playing = true;
             g.Hud.ShowHud(true);
             g.Mark("level2_play");
-            bool hinted = false;
-            float pieceZ = StartZ + Tuning.L2Length * Tuning.L2OptionalPieceAt;
             while (Z < EndZ && g.Hearts > 0 && !Caught)
             {
                 float speed = (In.Fast ? Tuning.L2SprintSpeed : Tuning.L2Speed) * (stunT > 0 ? Tuning.StunSpeedFactor : 1f);
                 Step(Time.deltaTime, speed, true);
-                g.Hud.SetProgress(Progress, g.Score);
-                if (!hinted && Z > pieceZ - 60 && !g.Pieces[2]) { hinted = true; g.Hud.Toast("Something glimmers behind the monster on the right…", 3.5f); }
+                g.Hud.SetProgress(Progress);
+                if (!g.Pieces[2] && Progress >= Tuning.PieceAtProgress)
+                {
+                    // halfway: the first clock piece of the level is awarded automatically
+                    g.Sparks.Burst(player.position + Vector3.up, g.Gold, 28, 8, 0.6f, 1f, 0);
+                    g.AwardPiece(2, "Clock piece recovered  (3 of 4)");
+                }
                 yield return null;
             }
 
@@ -423,7 +574,7 @@ namespace Dreamscape
             // ---- the final platform ----
             Playing = false;
             g.Mark("level2_platform");
-            g.Hud.SetProgress(1, g.Score);
+            g.Hud.SetProgress(1);
             foreach (var o in Obs) { if (o.Shadow != null) o.Shadow.gameObject.SetActive(false); }
             float runTo = EndZ + 8.5f;
             while (Z < runTo) { Px = Mathf.MoveTowards(Px, 0, 4 * Time.deltaTime); Step(Time.deltaTime, Mathf.Max(2.5f, (runTo - Z) * 1.6f), false); yield return null; }
@@ -438,7 +589,7 @@ namespace Dreamscape
                 foreach (var rock in scenery) rock.position += (rock.position.y > 8 ? Vector3.up : Vector3.down) * 16 * dt;   // the cave melts away
             });
             g.Mark("level2_lifted");
-            g.AwardPiece(3, "Final clock piece recovered  (2 of 2)");
+            g.AwardPiece(3, "The last clock piece!  (4 of 4)");
             yield return GameRoot.Wait(1.6f, dt => Step(dt, 0, false));
 
             // ---- repair the clock ----
@@ -459,7 +610,7 @@ namespace Dreamscape
                 });
                 UnityEngine.Object.Destroy(piece.gameObject);
                 g.Sfx.Play("pickup", 0.8f, 0.9f + i * 0.1f);
-                g.Fx.Burst(clockPos, Mats.NewEmissive(new Color(1, 0.85f, 0.4f), new Color(3, 2.2f, 0.8f)), 10, 6, 0.25f, 0.7f, 0);
+                g.Sparks.Burst(clockPos, g.Gold, 16, 7, 0.5f, 0.8f, 0);
             }
             g.Hud.Flash(Color.white, 0.8f);
             UnityEngine.Object.Destroy(broken.gameObject);
@@ -475,6 +626,8 @@ namespace Dreamscape
             Prim.Make(PrimitiveType.Cube, minute, new Vector3(0, 1.25f, 0), new Vector3(0.14f, 2.5f, 0.06f), Mats.NewEmissive(Color.black, new Color(1.6f, 1.2f, 0.5f)), "MinuteHand");
             var hour = new GameObject("Hour").transform; hour.SetParent(hands, false);
             Prim.Make(PrimitiveType.Cube, hour, new Vector3(0, 0.8f, 0), new Vector3(0.2f, 1.6f, 0.06f), Mats.NewEmissive(Color.black, new Color(1.6f, 1.2f, 0.5f)), "HourHand");
+            cheering = true;
+            g.Sparks.Burst(clockPos, g.Gold, 40, 11, 0.8f, 1.2f, 0);
             g.Hud.Message("The clock is whole again.", 3.5f, 58);
             g.Mark("level2_clock_repaired");
             float spin = 0, tick = 0;
@@ -500,7 +653,8 @@ namespace Dreamscape
         IEnumerator CardThen(Action done)
         {
             yield return g.Hud.ControlsCard("Level 2 — The Nightmare", new[] { "A  D", "W", "S", "SPACE", "ESC" },
-                new[] { "Move left / right", "Jump", "Slide under blades", "Run faster", "Pause" });
+                new[] { "Move left / right", "Jump", "Crouch and slide", "Run faster", "Pause" },
+                new[] { "Go around monsters, jump rubble and gaps, slide under blades.", "A hit costs hearts and lets the crumbling floor catch up.", "You collect a clock piece halfway and the last one at the clock." });
             done();
         }
     }

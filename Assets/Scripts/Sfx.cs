@@ -5,18 +5,19 @@ using UnityEngine;
 namespace Dreamscape
 {
     /// <summary>
-    /// Sound. Drop a real clip at Assets/Resources/Audio/&lt;name&gt; (hit, pickup, jump, slide, thunder, tick, alarm,
-    /// click, crumble, whoosh, land, dream, nightmare) and it replaces the synthesized placeholder of the same name.
+    /// Sound. Clips are recordings in Assets/Resources/Audio (cut by Tools/build_audio.py, sources in CREDITS.md).
+    /// Files named name_1, name_2 ... are random variations of "name". If a clip is missing, a synthesized
+    /// stand-in is used so the game never goes silent.
     /// </summary>
     public class Sfx
     {
         const int Rate = 44100;
         readonly AudioSource[] pool = new AudioSource[10];
-        readonly AudioSource loop;
-        readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
+        readonly AudioSource loop, loopB;
+        readonly Dictionary<string, AudioClip[]> clips = new Dictionary<string, AudioClip[]>();
         int next;
-        string loopName;
-        float loopVol, loopTarget;
+        string loopName, loopBName;
+        float loopVol, loopTarget, loopBVol, loopBTarget;
         public float Volume = 0.8f;
 
         public Sfx(GameObject host)
@@ -24,16 +25,29 @@ namespace Dreamscape
             for (int i = 0; i < pool.Length; i++) { pool[i] = host.AddComponent<AudioSource>(); pool[i].playOnAwake = false; }
             loop = host.AddComponent<AudioSource>();
             loop.loop = true; loop.playOnAwake = false;
+            loopB = host.AddComponent<AudioSource>();
+            loopB.loop = true; loopB.playOnAwake = false;
         }
 
         AudioClip Get(string n)
         {
-            AudioClip c;
-            if (clips.TryGetValue(n, out c)) return c;
-            c = Resources.Load<AudioClip>("Audio/" + n);
-            if (c == null) c = Synth(n);
-            clips[n] = c;
-            return c;
+            AudioClip[] set;
+            if (!clips.TryGetValue(n, out set))
+            {
+                var found = new List<AudioClip>();
+                var single = Resources.Load<AudioClip>("Audio/" + n);
+                if (single != null) found.Add(single);
+                for (int i = 1; i <= 9; i++)
+                {
+                    var c = Resources.Load<AudioClip>("Audio/" + n + "_" + i);
+                    if (c == null) break;
+                    found.Add(c);
+                }
+                if (found.Count == 0) { var syn = Synth(n); if (syn != null) found.Add(syn); }
+                set = found.ToArray();
+                clips[n] = set;
+            }
+            return set.Length == 0 ? null : set[UnityEngine.Random.Range(0, set.Length)];
         }
 
         public void Play(string n, float vol = 1f, float pitch = 1f)
@@ -50,10 +64,19 @@ namespace Dreamscape
             loopTarget = vol;
         }
 
+        /// <summary>A second looping layer (wind in Level 1, the collapse rumble in Level 2).</summary>
+        public void LoopB(string n, float vol)
+        {
+            if (loopBName != n) { loopBName = n; loopB.clip = n == null ? null : Get(n); loopBVol = 0; if (loopB.clip != null) loopB.Play(); else loopB.Stop(); }
+            loopBTarget = vol;
+        }
+
         public void Tick(float udt)
         {
             loopVol = Mathf.MoveTowards(loopVol, loopTarget, udt * 0.6f);
             loop.volume = loopVol * Volume;
+            loopBVol = Mathf.MoveTowards(loopBVol, loopBTarget, udt * 1.5f);
+            loopB.volume = loopBVol * Volume;
         }
 
         // ---------- placeholder synthesis ----------
@@ -108,7 +131,14 @@ namespace Dreamscape
         readonly Stack<Transform> free = new Stack<Transform>();
         readonly Transform root;
 
-        public Fx(Transform parent) { root = new GameObject("Fx").transform; root.SetParent(parent, false); }
+        readonly bool sprites;
+
+        /// <summary>sprites = false: tumbling cubes (debris). true: camera-facing glow dots (sparkles, embers).</summary>
+        public Fx(Transform parent, bool sprites = false)
+        {
+            this.sprites = sprites;
+            root = new GameObject(sprites ? "Sparkles" : "Fx").transform; root.SetParent(parent, false);
+        }
 
         public void Burst(Vector3 pos, Material mat, int count, float speed, float size, float life = 0.9f, float gravity = 1f)
         {
@@ -118,7 +148,7 @@ namespace Dreamscape
                 if (free.Count > 0) { t = free.Pop(); t.gameObject.SetActive(true); t.GetComponent<Renderer>().sharedMaterial = mat; }
                 else
                 {
-                    t = Prim.Make(PrimitiveType.Cube, root, Vector3.zero, Vector3.one, mat, "p");
+                    t = Prim.Make(sprites ? PrimitiveType.Quad : PrimitiveType.Cube, root, Vector3.zero, Vector3.one, mat, "p");
                     t.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
                 t.position = pos + UnityEngine.Random.insideUnitSphere * size;
@@ -142,7 +172,7 @@ namespace Dreamscape
                 if (p.Life <= 0) { p.T.gameObject.SetActive(false); free.Push(p.T); live.RemoveAt(i); continue; }
                 p.V.y -= 14f * gravityScale * dt;
                 p.T.position += p.V * dt;
-                p.T.Rotate(p.Spin * dt);
+                if (!sprites) p.T.Rotate(p.Spin * dt);
                 p.T.localScale = Vector3.one * p.Size * Mathf.Clamp01(p.Life / (p.Max * 0.5f));
             }
         }

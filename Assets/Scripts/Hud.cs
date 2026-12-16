@@ -21,9 +21,11 @@ namespace Dreamscape
         readonly Camera cam;
         readonly Transform root;
         Canvas bgCanvas, hudCanvas, topCanvas, menuCanvas;
-        RawImage bgA, bgB;
+        RawImage bgA, bgB, bgC, bgD;      // A/B: main painting (two zooming copies). C/D: a second painting blended over it
+        bool overlayOn; Vector2 overlayCenter; Rect overlayBase; float overlayBlend;
         float bgFade = 1, bgFadeSpeed;
-        GameObject hudGroup;
+        GameObject hudGroup, piecesPill;
+        bool zoomOn; Vector2 zoomCenter; Rect zoomBase; float zoomPhase;
         readonly Image[] hearts = new Image[Tuning.MaxHearts];
         readonly Image[] segs = new Image[4];
         RectTransform progFill;
@@ -52,7 +54,9 @@ namespace Dreamscape
             bgCanvas.planeDistance = cam.farClipPlane * 0.92f;
             bgB = MakeRaw(bgCanvas.transform, "BackdropB");
             bgA = MakeRaw(bgCanvas.transform, "BackdropA");
-            bgA.enabled = bgB.enabled = false;
+            bgD = MakeRaw(bgCanvas.transform, "OverlayD");
+            bgC = MakeRaw(bgCanvas.transform, "OverlayC");
+            bgA.enabled = bgB.enabled = bgC.enabled = bgD.enabled = false;
 
             hudCanvas = MakeCanvas("HUD", 10, false);
             topCanvas = MakeCanvas("Overlay", 100, false);
@@ -153,6 +157,7 @@ namespace Dreamscape
 
             // clock pieces pill, top-right
             var cp = MakeImage(hudGroup.transform, "ClockPieces", Tex.Pill, Color.white);
+            piecesPill = cp.gameObject;
             Place(cp.rectTransform, new Vector2(1, 1), new Vector2(372, 76), new Vector2(-40, -40), new Vector2(1, 1));
             var icon = MakeImage(cp.transform, "ClockIcon", Tex.ClockIcon, Ink);
             Place(icon.rectTransform, new Vector2(0, 0.5f), new Vector2(46, 46), new Vector2(44, 0));
@@ -177,7 +182,9 @@ namespace Dreamscape
         }
 
         // ---------- HUD state ----------
-        public void ShowHud(bool on) { hudGroup.SetActive(on); }
+        public void ShowHud(bool on) { hudGroup.SetActive(on); if (on) piecesPill.SetActive(true); }
+        /// <summary>Hides the clock-piece bar until the story reveals the objective.</summary>
+        public void ShowPieces(bool on) { piecesPill.SetActive(on); }
 
         public void SetHearts(int n)
         {
@@ -189,10 +196,9 @@ namespace Dreamscape
             for (int i = 0; i < 4; i++) segs[i].color = p[i] ? PiecePurple : new Color(0.55f, 0.45f, 0.72f, 0.22f);
         }
 
-        public void SetProgress(float p, int points)
+        public void SetProgress(float p)
         {
             progFill.sizeDelta = new Vector2(520 * Mathf.Clamp01(p), 0);
-            score.text = points.ToString("N0");
         }
 
         public void Message(string text, float seconds, int size = 64) { msg.text = text; msg.fontSize = size; msgT = seconds; }
@@ -233,6 +239,8 @@ namespace Dreamscape
         /// <summary>Shows a painting behind the 3D scene. uv = the part of the image to use; it is cropped to fill the screen.</summary>
         public void SetBackdrop(Texture tex, Rect uv, Color tint, float fadeSeconds = 0)
         {
+            zoomOn = false; overlayOn = false;
+            bgC.enabled = bgD.enabled = false;
             if (tex == null) { bgA.enabled = bgB.enabled = false; return; }
             if (bgA.enabled && fadeSeconds > 0)
             {
@@ -245,11 +253,85 @@ namespace Dreamscape
             if (regionAspect > screenAspect) { float w = uv.width * screenAspect / regionAspect; uv = new Rect(uv.x + (uv.width - w) * 0.5f, uv.y, w, uv.height); }
             else { float h = uv.height * regionAspect / screenAspect; uv = new Rect(uv.x, uv.y + (uv.height - h) * 0.5f, uv.width, h); }
             bgA.texture = tex; bgA.uvRect = uv; bgA.enabled = true;
+            zoomBase = uv;
             bgA.color = new Color(tint.r, tint.g, tint.b, bgFade);
         }
 
         public Rect BackdropUv { get { return bgA.uvRect; } }
-        public void TintBackdrop(Color tint) { bgA.color = new Color(tint.r, tint.g, tint.b, bgA.color.a); }
+        public void TintBackdrop(Color tint)
+        {
+            bgA.color = new Color(tint.r, tint.g, tint.b, bgA.color.a);
+            if (zoomOn) bgB.color = new Color(tint.r, tint.g, tint.b, 1);
+            if (overlayOn) { bgC.color = new Color(tint.r, tint.g, tint.b, bgC.color.a); bgD.color = new Color(tint.r, tint.g, tint.b, bgD.color.a); }
+        }
+
+        /// <summary>One-way camera push on a still painting: scale 1 = as set, 1.2 = 20% closer to the given point.</summary>
+        public void PushBackdrop(Vector2 centerUv, float scale)
+        {
+            if (!bgA.enabled || zoomOn) return;
+            bgA.uvRect = new Rect(centerUv.x - (centerUv.x - zoomBase.x) / scale, centerUv.y - (centerUv.y - zoomBase.y) / scale, zoomBase.width / scale, zoomBase.height / scale);
+        }
+
+        /// <summary>
+        /// A second painting that zooms the same way and is blended over the first with SetOverlayBlend
+        /// (Level 1 uses it to turn the dream sky into the storm sky).
+        /// </summary>
+        public void StartBackdropOverlay(Texture tex, Rect uv, Vector2 centerUv)
+        {
+            if (tex == null || !zoomOn) return;
+            float regionAspect = (uv.width * tex.width) / (uv.height * tex.height);
+            float screenAspect = Screen.width / (float)Mathf.Max(1, Screen.height);
+            if (regionAspect > screenAspect) { float w = uv.width * screenAspect / regionAspect; uv = new Rect(Mathf.Clamp(centerUv.x - w * 0.5f, uv.x, uv.xMax - w), uv.y, w, uv.height); }
+            else { float h = uv.height * regionAspect / screenAspect; uv = new Rect(uv.x, Mathf.Clamp(centerUv.y - h * 0.5f, uv.y, uv.yMax - h), uv.width, h); }
+            overlayOn = true; overlayBase = uv; overlayCenter = centerUv; overlayBlend = 0;
+            bgC.texture = bgD.texture = tex;
+            bgC.color = bgD.color = new Color(1, 1, 1, 0);
+        }
+
+        public void SetOverlayBlend(float blend) { overlayBlend = Mathf.Clamp01(blend); }
+
+        /// <summary>
+        /// Makes the backdrop painting flow outward from a point (uv of the whole image), as if falling into it.
+        /// Two copies zoom from 1x to 2x half a cycle apart and cross-fade, so the motion never ends or pops.
+        /// </summary>
+        public void StartBackdropZoom(Vector2 centerUv)
+        {
+            if (!bgA.enabled) return;
+            zoomOn = true; zoomCenter = centerUv; zoomBase = bgA.uvRect; zoomPhase = 0;
+            bgFade = 1;
+            bgB.texture = bgA.texture; bgB.enabled = true;
+            bgB.color = new Color(bgA.color.r, bgA.color.g, bgA.color.b, 1);
+        }
+
+        /// <summary>Call every frame while zooming; cyclesPerSecond sets how fast the sky rushes past.</summary>
+        public void TickBackdropZoom(float dt, float cyclesPerSecond)
+        {
+            if (!zoomOn) return;
+            zoomPhase = Mathf.Repeat(zoomPhase + dt * cyclesPerSecond, 1);
+            float fa = zoomPhase, fb = Mathf.Repeat(zoomPhase + 0.5f, 1);
+            bgA.uvRect = Zoomed(Mathf.Pow(2, fa));
+            bgB.uvRect = Zoomed(Mathf.Pow(2, fb));
+            var c = bgA.color; c.a = 1 - Mathf.Abs(2 * fa - 1); bgA.color = c;     // top copy fades in, then out
+            if (!overlayOn) return;
+            bool show = overlayBlend > 0.002f;
+            bgC.enabled = bgD.enabled = show;
+            if (!show) return;
+            float fc = Mathf.Repeat(zoomPhase + 0.25f, 1), fd = Mathf.Repeat(zoomPhase + 0.75f, 1);
+            bgC.uvRect = ZoomedAround(overlayBase, overlayCenter, Mathf.Pow(2, fc));
+            bgD.uvRect = ZoomedAround(overlayBase, overlayCenter, Mathf.Pow(2, fd));
+            var d = bgD.color; d.a = overlayBlend; bgD.color = d;
+            var e = bgC.color; e.a = overlayBlend * (1 - Mathf.Abs(2 * fc - 1)); bgC.color = e;
+        }
+
+        static Rect ZoomedAround(Rect b, Vector2 c, float scale)
+        {
+            return new Rect(c.x - (c.x - b.x) / scale, c.y - (c.y - b.y) / scale, b.width / scale, b.height / scale);
+        }
+
+        Rect Zoomed(float scale)
+        {
+            return new Rect(zoomCenter.x - (zoomCenter.x - zoomBase.x) / scale, zoomCenter.y - (zoomCenter.y - zoomBase.y) / scale, zoomBase.width / scale, zoomBase.height / scale);
+        }
 
         // ---------- cards and menus ----------
         RectTransform MakeCard(Vector2 size)
@@ -311,9 +393,9 @@ namespace Dreamscape
         }
 
         /// <summary>"Controls should display on screen before the level starts."</summary>
-        public IEnumerator ControlsCard(string title, string[] keys, string[] actions)
+        public IEnumerator ControlsCard(string title, string[] keys, string[] actions, string[] rules)
         {
-            var panel = MakeCard(new Vector2(980, 250 + keys.Length * 86));
+            var panel = MakeCard(new Vector2(1080, 270 + keys.Length * 86 + rules.Length * 50));
             var tt = MakeText(panel, title, 54, Ink, TextAnchor.UpperCenter);
             Place(tt.rectTransform, new Vector2(0.5f, 1), new Vector2(900, 80), new Vector2(0, -70));
             for (int i = 0; i < keys.Length; i++)
@@ -325,9 +407,15 @@ namespace Dreamscape
                 var at = MakeText(panel, actions[i], 34, new Color(0.35f, 0.3f, 0.45f), TextAnchor.MiddleLeft);
                 Place(at.rectTransform, new Vector2(0.5f, 1), new Vector2(520, 64), new Vector2(170, -180 - i * 86));
             }
+            for (int i = 0; i < rules.Length; i++)
+            {
+                var rt = MakeText(panel, rules[i], 26, Ink, TextAnchor.MiddleCenter);
+                Place(rt.rectTransform, new Vector2(0.5f, 1), new Vector2(1000, 46), new Vector2(0, -170 - keys.Length * 86 - i * 50));
+            }
             var hint = MakeText(panel, "Press ENTER to begin", 30, PiecePurple, TextAnchor.MiddleCenter);
             Place(hint.rectTransform, new Vector2(0.5f, 0), new Vector2(900, 50), new Vector2(0, 56));
             yield return null;
+            GameRoot.I.Mark("controls_card");
             while (!In.ConfirmDown && !In.ClickDown) yield return null;
             GameRoot.I.Sfx.Play("click");
             ClearCard();

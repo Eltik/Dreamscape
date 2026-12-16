@@ -8,7 +8,7 @@ namespace Dreamscape
     /// <summary>
     /// The whole game flow: title -> falling asleep -> Level 1 (the fall) -> Level 2 (the run) -> waking up.
     /// One of these sits in Assets/Scenes/Main.unity; everything else is created at runtime.
-    /// Clock pieces: [0] finish Level 1, [1] Level 1 bonus pickup, [2] Level 2 bonus pickup, [3] finish Level 2.
+    /// Clock pieces (story mode, no score): [0] halfway through Level 1, [1] end of Level 1, [2] halfway through Level 2, [3] end of Level 2.
     /// </summary>
     public class GameRoot : MonoBehaviour
     {
@@ -23,20 +23,21 @@ namespace Dreamscape
         [NonSerialized] public Camera Cam;
         [NonSerialized] public Hud Hud;
         [NonSerialized] public Sfx Sfx;
-        [NonSerialized] public Fx Fx;
+        [NonSerialized] public Fx Fx, Sparks;
+        [NonSerialized] public Post Post;
+        [NonSerialized] public Material Gold;
         [NonSerialized] public Light Sun;
         [NonSerialized] public int Hearts;
         [NonSerialized] public bool[] Pieces = new bool[4];
-        [NonSerialized] public int Score;
         [NonSerialized] public float RunSeconds;
         [NonSerialized] public int Hits;
         [NonSerialized] public Level1 L1;
         [NonSerialized] public Level2 L2;
         [NonSerialized] public string State = "boot";
 
-        float invuln, shakeT, shakeAmp;
+        float invuln, shakeT, shakeAmp, heartIn;
         bool gameplay, paused, pauseOpen;
-        Texture2D texTitle, texSky, texCave, texEnd;
+        Texture2D texTitle, texSky, texCave, texEnd, texStorm, texBedroom;
 
         public bool Invulnerable { get { return invuln > 0; } }
         public float InvulnLeft { get { return invuln; } }
@@ -62,11 +63,16 @@ namespace Dreamscape
 
             Sfx = new Sfx(gameObject);
             Fx = new Fx(transform);
+            Sparks = new Fx(transform, true);
+            Post = new Post(gameObject);
+            Gold = Mats.NewAdd(new Color(1f, 0.82f, 0.4f, 0.9f), Tex.GlowTexture);
             Hud = new Hud(transform, Cam);
             texTitle = Resources.Load<Texture2D>("Art/TitleScreen");
             texSky = Resources.Load<Texture2D>("Art/Level1Sky");
             texCave = Resources.Load<Texture2D>("Art/Level2Cave");
             texEnd = Resources.Load<Texture2D>("Art/EndScreen");
+            texStorm = Resources.Load<Texture2D>("Art/Level1Storm");
+            texBedroom = Resources.Load<Texture2D>("Art/Bedroom");
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             AutoPlay.Boot(this);
         }
@@ -79,6 +85,13 @@ namespace Dreamscape
             Hud.Tick(udt);
             Sfx.Tick(udt);
             Fx.Tick(Time.deltaTime);
+            Sparks.Tick(Time.deltaTime);
+            Post.Tick(udt);
+            if (gameplay && !paused && Hearts == 1)
+            {
+                heartIn -= Time.deltaTime;
+                if (heartIn <= 0) { heartIn = 1.9f; Sfx.Play("heartbeat", 0.9f); }
+            }
             if (invuln > 0) invuln -= Time.deltaTime;
             if (gameplay && !paused) RunSeconds += Time.deltaTime;
             if (gameplay && !pauseOpen && In.CancelDown) StartCoroutine(PauseMenu());
@@ -88,7 +101,7 @@ namespace Dreamscape
         public void Mark(string label)
         {
             State = label;
-            Debug.Log("[DS] " + label + " hearts=" + Hearts + " pieces=" + PieceCount() + " score=" + Score + " t=" + RunSeconds.ToString("0.0") + " fps=" + (Time.timeScale / Mathf.Max(0.0001f, Time.smoothDeltaTime)).ToString("0"));
+            Debug.Log("[DS] " + label + " hearts=" + Hearts + " pieces=" + PieceCount() + " t=" + RunSeconds.ToString("0.0") + " fps=" + (Time.timeScale / Mathf.Max(0.0001f, Time.smoothDeltaTime)).ToString("0"));
             AutoPlay.Shot(label);
         }
 
@@ -115,6 +128,7 @@ namespace Dreamscape
             Hud.SetHearts(Hearts);
             Hud.Flash(new Color(0.9f, 0.1f, 0.15f), 0.35f);
             Sfx.Play("hit");
+            Post.Kick();
             Shake(0.35f + 0.15f * amount, 0.35f);
             Debug.Log("[DS] hit by " + what + " -" + amount + " hearts=" + Hearts);
             return true;
@@ -124,7 +138,6 @@ namespace Dreamscape
         {
             if (Pieces[index]) return;
             Pieces[index] = true;
-            if (index == 1 || index == 2) Score += Tuning.ScoreOptionalPiece;
             Hud.SetPieces(Pieces);
             Hud.Toast(toast, 3.5f);
             Sfx.Play("pickup");
@@ -141,10 +154,12 @@ namespace Dreamscape
             RenderSettings.ambientLight = ambient;
             Cam.backgroundColor = fog;
             Sun.color = sun; Sun.intensity = sunIntensity; Sun.transform.rotation = Quaternion.Euler(sunEuler);
+            Sun.shadows = LightShadows.Soft;
         }
 
         public Texture2D SkyTexture { get { return texSky; } }
         public Texture2D CaveTexture { get { return texCave; } }
+        public Texture2D StormTexture { get { return texStorm; } }
         // The Level 1 mockup has HUD pills painted in its top corners; this crop leaves them out.
         public static readonly Rect SkyUv = new Rect(0.04f, 0f, 0.92f, 0.87f);
 
@@ -170,8 +185,16 @@ namespace Dreamscape
         {
             while (true)
             {
+                if (AutoPlay.Mode == "ending")
+                {
+                    // test shortcut: jump straight to the waking-up scene
+                    Pieces = new[] { true, true, true, true };
+                    Hud.SetFade(Color.white, 1);
+                    yield return WakingUp();
+                    continue;
+                }
                 yield return Title();
-                Pieces = new bool[4]; Score = 0; RunSeconds = 0; Hits = 0;
+                Pieces = new bool[4]; RunSeconds = 0; Hits = 0;
                 Hud.SetPieces(Pieces);
                 yield return FallingAsleep();
 
@@ -189,10 +212,11 @@ namespace Dreamscape
                         else { L2 = new Level2(this) { Retry = retry }; yield return L2.Play(); completed = L2.Completed; L2.Dispose(); L2 = null; }
                         gameplay = false;
                         Hud.ShowHud(false);
-                        Fx.Clear();
+                        Fx.Clear(); Sparks.Clear();
+                        Sfx.LoopB(null, 0);
+                        Post.Set(0.5f, 0.2f, 5, 5, Color.white, 0);
                         if (completed)
                         {
-                            Score += Tuning.ScoreLevelClear + Hearts * Tuning.ScorePerHeart;
                             break;
                         }
                         Mark("gameover_level" + level);
@@ -201,8 +225,8 @@ namespace Dreamscape
                         yield return Hud.Choice("The dream pulls you back", "You ran out of hearts.\nThe clock is still broken.", "Try again", "Quit to title", r => pick = r);
                         if (pick == 1) { quit = true; break; }
                         retry = true;
-                        // the bonus piece of the failed level has to be found again
-                        if (level == 1) Pieces[1] = false; else Pieces[2] = false;
+                        // restarting a level gives back the pieces earned in it
+                        if (level == 1) Pieces[0] = Pieces[1] = false; else Pieces[2] = Pieces[3] = false;
                         Hud.SetPieces(Pieces);
                     }
                     if (quit) break;
@@ -250,59 +274,121 @@ namespace Dreamscape
             Hud.SetBackdrop(null, new Rect(), Color.white);
         }
 
+        IEnumerator Look(Quaternion to, float seconds)
+        {
+            Quaternion from = Cam.transform.rotation;
+            float t = 0;
+            while (t < 1)
+            {
+                t += Time.unscaledDeltaTime * TestSpeed / seconds;
+                Cam.transform.rotation = Quaternion.Slerp(from, to, Mathf.SmoothStep(0, 1, t));
+                yield return null;
+            }
+        }
+
+        /// <summary>
+        /// Opening shot: the design team's bedroom painting with a slow push toward the bed, then eyelids
+        /// closing as you fall asleep (story team). Falls back to the 3D placeholder room if the painting is missing.
+        /// </summary>
         IEnumerator FallingAsleep()
         {
             Mark("intro_bedroom");
-            var room = Bedroom.Build(transform, true);
-            Bedroom.Frame(this, true);
+            Transform room = null;
+            Vector2 face = new Vector2(0.75f, 0.42f);      // the hero in bed, in the painting
+            if (texBedroom != null)
+            {
+                RenderSettings.fog = false;
+                Cam.transform.position = new Vector3(0, -900, 0);
+                Hud.SetBackdrop(texBedroom, new Rect(0, 0, 1, 1), Color.white);
+                Post.Set(0.6f, 0.4f, 0, 5, Color.white, 0);
+            }
+            else
+            {
+                room = Bedroom.Build(transform, true);
+                Bedroom.Frame(this, true);
+                Cam.transform.rotation = Bedroom.LookUp;
+            }
             Sfx.Loop("dream", 0.25f);
-            yield return Hud.FadeTo(Color.black, 0, 1.2f);
             Func<bool> skip = () => In.ConfirmDown || In.ClickDown;
+            var pushing = StartCoroutine(PushIn(face, 11f));
+            yield return Hud.FadeTo(Color.black, 0, 1.2f);
             Hud.Message("You set your alarm for 7:30 AM…", 3.5f, 56);
             Sfx.Play("tick");
-            yield return WaitReal(3.6f, skip);
-            Hud.Message("…and drift off to sleep.", 3f, 56);
-            yield return WaitReal(2.6f, skip);
+            yield return WaitReal(3.4f, skip);
+            Hud.Message("…and drift off to sleep.", 4.5f, 56);
+            Mark("intro_eyes_closing");
+            yield return Hud.Eyelids(1.3f, 1.1f, 0.42f);      // heavy eyelids
+            yield return Hud.Eyelids(0.6f, 0.42f, 0.8f);
+            yield return Hud.Eyelids(1.2f, 0.8f, 0.25f);
+            yield return Hud.Eyelids(0.5f, 0.25f, 0.5f);
+            yield return Hud.Eyelids(1.8f, 0.5f, 0f);          // asleep
+            Hud.SetFade(Color.black, 1);
             Hud.Message("", 0);
-            yield return Hud.FadeTo(Color.black, 1, 1.4f);
-            Destroy(room.gameObject);
+            StopCoroutine(pushing);
+            Hud.SetBackdrop(null, new Rect(), Color.white);
+            if (room != null) Destroy(room.gameObject);
         }
 
+        IEnumerator PushIn(Vector2 center, float seconds)
+        {
+            float t = 0;
+            while (t < 1)
+            {
+                t += Time.unscaledDeltaTime * TestSpeed / seconds;
+                Hud.PushBackdrop(center, Mathf.Lerp(1f, 1.3f, Mathf.SmoothStep(0, 1, t)));
+                yield return null;
+            }
+        }
+
+        /// <summary>Ending shot (story team): first person, eyes opening, then turning to the alarm clock going off.</summary>
         IEnumerator WakingUp()
         {
             // arrives with the screen already white (end of Level 2)
             Mark("ending_eyes");
             Hud.ShowHud(false);
-            RenderSettings.fog = false;
             Sfx.Loop(null, 0);
-            Hud.SetBackdrop(texEnd, new Rect(0, 0, 1, 1), Color.white);
-            StartCoroutine(Hud.FadeTo(Color.white, 0, 1.5f));
-            Sfx.Play("alarm");
-            yield return Hud.Eyelids(1.3f, 0.02f, 0.3f);
-            Sfx.Play("alarm");
-            yield return Hud.Eyelids(0.5f, 0.3f, 0.06f);
-            yield return Hud.Eyelids(1.4f, 0.06f, 1.1f);
-            Mark("ending_eyes_open");
-            yield return Hud.FadeTo(Color.white, 1, 0.9f);
-
             Hud.SetBackdrop(null, new Rect(), Color.white);
             var room = Bedroom.Build(transform, false);
             Bedroom.Frame(this, false);
+            Cam.transform.rotation = Bedroom.LookUp;
             Sfx.Play("alarm");
-            yield return Hud.FadeTo(Color.white, 0, 1.2f);
-            var clockText = Hud.BigLabel("7:30 AM", 120, new Vector2(0.5f, 0.8f), Color.white);
-            Hud.Message("It was only a dream.", 4f, 54);
-            Mark("ending_bedroom");
-            yield return WaitReal(4.2f, () => In.ConfirmDown || In.ClickDown);
+            StartCoroutine(Hud.FadeTo(Color.white, 0, 1.4f));
+            yield return Hud.Eyelids(1.3f, 0.02f, 0.3f);
+            Sfx.Play("alarm");
+            yield return Hud.Eyelids(0.5f, 0.3f, 0.06f);
+            Sfx.Play("alarm");
+            yield return Hud.Eyelids(1.4f, 0.06f, 1.1f);
+            Mark("ending_eyes_open");
+            yield return Look(Bedroom.LookAtClock, 1.0f);
+            var clockText = Hud.BigLabel("7:30 AM", 120, new Vector2(0.5f, 0.84f), Color.white);
+            Mark("ending_alarm");
+            var clock = room.Find("AlarmClock");
+            Quaternion rest = clock.localRotation;
+            float ring = 0, next = 0;
+            while (ring < 4.2f && !(ring > 1f && (In.ConfirmDown || In.ClickDown)))
+            {
+                ring += Time.unscaledDeltaTime * TestSpeed;
+                next -= Time.unscaledDeltaTime * TestSpeed;
+                if (next <= 0) { next = 1.3f; Sfx.Play("alarm"); }
+                clock.localRotation = rest * Quaternion.Euler(0, 0, Mathf.Sin(ring * 46) * 7);     // the alarm rattles
+                if (ring > 1.6f && ring < 1.7f) Hud.Message("It was only a dream.", 3f, 54);
+                yield return null;
+            }
             Destroy(clockText.gameObject);
-            int total = Score;
-            string body = "You repaired the clock and woke up.\n\nClock pieces: " + PieceCount() + " / 4\nScore: " + total.ToString("N0") +
-                          "\nTime: " + Mathf.FloorToInt(RunSeconds / 60) + ":" + Mathf.FloorToInt(RunSeconds % 60).ToString("00") + "    Hits taken: " + Hits;
+            Hud.Message("", 0);
+            // the design team's end-screen painting sits behind the final card
+            yield return Hud.FadeTo(Color.white, 1, 0.8f);
+            Destroy(room.gameObject);
+            RenderSettings.fog = false;
+            Hud.SetBackdrop(texEnd, new Rect(0, 0, 1, 1), Color.white);
+            yield return Hud.FadeTo(Color.white, 0, 1.0f);
+            string body = "You repaired the clock and woke up.\n\nClock pieces: " + PieceCount() + " / 4\nTime: " +
+                          Mathf.FloorToInt(RunSeconds / 60) + ":" + Mathf.FloorToInt(RunSeconds % 60).ToString("00");
             Mark("game_complete");
             int pick = 0;
             yield return Hud.Choice("GAME COMPLETE", body, "Play again", "Quit", r => pick = r);
             yield return Hud.FadeTo(Color.black, 1, 0.8f);
-            Destroy(room.gameObject);
+            Hud.SetBackdrop(null, new Rect(), Color.white);
             AutoPlay.Finished();
             if (pick == 1) { Debug.Log("[DS] quit after ending"); Application.Quit(); }
         }
@@ -320,44 +406,73 @@ namespace Dreamscape
         }
     }
 
-    /// <summary>Placeholder bedroom for the opening and ending (the art team has not designed this yet).</summary>
+    /// <summary>
+    /// Placeholder bedroom for the opening and ending, seen in first person from the pillow
+    /// (the art team has not designed this yet). The alarm clock is the team's Clock model.
+    /// </summary>
     public static class Bedroom
     {
+        static readonly Vector3 Origin = new Vector3(0, -500, 0);
+        static readonly Vector3 Head = new Vector3(-1.8f, 1.12f, 2.85f);
+        static readonly Vector3 ClockPos = new Vector3(-0.35f, 1.12f, 2.85f);
+        public static Quaternion LookAtClock { get { return Quaternion.LookRotation(ClockPos - Head + new Vector3(0, -0.02f, 0)); } }
+        public static Quaternion LookUp { get { return Quaternion.LookRotation(new Vector3(0.25f, 0.42f, -1f)); } }
+
         public static Transform Build(Transform parent, bool night)
         {
             var r = new GameObject("Bedroom").transform;
             r.SetParent(parent, false);
-            r.position = new Vector3(0, -500, 0);
-            Color wall = night ? new Color(0.2f, 0.22f, 0.38f) : new Color(0.96f, 0.88f, 0.78f);
-            Prim.Make(PrimitiveType.Cube, r, new Vector3(0, -0.05f, 0), new Vector3(9, 0.1f, 7), Mats.NewLit(night ? new Color(0.22f, 0.18f, 0.2f) : new Color(0.72f, 0.55f, 0.4f)), "Floor");
-            Prim.Make(PrimitiveType.Cube, r, new Vector3(0, 2, 3.5f), new Vector3(9, 4, 0.1f), Mats.NewLit(wall), "WallBack");
-            Prim.Make(PrimitiveType.Cube, r, new Vector3(-4.5f, 2, 0), new Vector3(0.1f, 4, 7), Mats.NewLit(wall), "WallLeft");
-            Prim.Make(PrimitiveType.Cube, r, new Vector3(1.6f, 2.3f, 3.42f), new Vector3(1.8f, 1.4f, 0.06f),
-                Mats.NewEmissive(Color.black, night ? new Color(0.25f, 0.35f, 0.9f) : new Color(2.2f, 1.8f, 1.2f)), "Window");
+            r.position = Origin;
+            Color wall = night ? new Color(0.2f, 0.24f, 0.4f) : new Color(0.56f, 0.64f, 0.82f);      // blue wallpaper, as in the bedroom painting
+            Color wood = new Color(0.5f, 0.36f, 0.27f);
+            var wallMat = Mats.NewLit(wall);
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(0, -0.05f, 0), new Vector3(9, 0.1f, 7), Mats.NewLit(night ? new Color(0.2f, 0.15f, 0.13f) : new Color(0.45f, 0.3f, 0.2f)), "Floor");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(0, 3.55f, 0), new Vector3(9, 0.1f, 7), Mats.NewLit(night ? new Color(0.16f, 0.17f, 0.3f) : new Color(0.98f, 0.96f, 0.92f)), "Ceiling");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(0, 1.75f, 3.5f), new Vector3(9, 3.6f, 0.1f), wallMat, "WallBack");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(0, 1.75f, -3.5f), new Vector3(9, 3.6f, 0.1f), wallMat, "WallFront");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(-4.5f, 1.75f, 0), new Vector3(0.1f, 3.6f, 7), wallMat, "WallLeft");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(4.5f, 1.75f, 0), new Vector3(0.1f, 3.6f, 7), wallMat, "WallRight");
+            // window on the far wall: moonlight at night, morning sun at the end
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(0.6f, 1.9f, -3.43f), new Vector3(2.2f, 1.5f, 0.06f),
+                Mats.NewEmissive(Color.black, night ? new Color(0.35f, 0.5f, 1.3f) : new Color(3.2f, 2.6f, 1.7f)), "Window");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(0.6f, 1.9f, -3.4f), new Vector3(0.08f, 1.5f, 0.08f), Mats.NewLit(Color.white), "WindowBar");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(0.6f, 1.9f, -3.4f), new Vector3(2.2f, 0.08f, 0.08f), Mats.NewLit(Color.white), "WindowBar");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(-3.2f, 1.05f, -3.42f), new Vector3(1.0f, 2.1f, 0.08f), Mats.NewLit(wood), "Door");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(3.3f, 0.55f, -2.9f), new Vector3(1.6f, 1.1f, 0.6f), Mats.NewLit(wood), "Dresser");
+            Prim.Make(PrimitiveType.Sphere, r, new Vector3(0, 3.35f, 0), new Vector3(0.6f, 0.3f, 0.6f), Mats.NewEmissive(Color.white, night ? Color.black : new Color(0.6f, 0.6f, 0.5f)), "CeilingLamp");
+            // glow-in-the-dark stars on the ceiling and the bedside lamp from the painting
+            var starMat = Mats.NewEmissive(new Color(0.8f, 0.9f, 0.5f), night ? new Color(1.6f, 2.2f, 0.8f) : new Color(0.5f, 0.6f, 0.3f));
+            Vector2[] stars = { new Vector2(-2.6f, -1.8f), new Vector2(-1.2f, -0.4f), new Vector2(0.3f, -2.2f), new Vector2(1.6f, -0.9f), new Vector2(2.8f, -2.4f), new Vector2(-0.4f, 0.9f), new Vector2(1.1f, 1.4f), new Vector2(-2.9f, 0.6f), new Vector2(3.1f, 0.4f) };
+            foreach (var st in stars)
+                Prim.Make(PrimitiveType.Cube, r, new Vector3(st.x, 3.49f, st.y), new Vector3(0.14f, 0.02f, 0.14f), starMat, "CeilingStar").localRotation = Quaternion.Euler(0, 45, 0);
+            Prim.Make(PrimitiveType.Cylinder, r, new Vector3(-0.05f, 0.98f, 3.15f), new Vector3(0.05f, 0.18f, 0.05f), Mats.NewLit(new Color(0.75f, 0.6f, 0.3f)), "LampStand");
+            Prim.Make(PrimitiveType.Cylinder, r, new Vector3(-0.05f, 1.28f, 3.15f), new Vector3(0.3f, 0.14f, 0.3f), Mats.NewEmissive(new Color(0.95f, 0.85f, 0.65f), night ? new Color(2.2f, 1.5f, 0.7f) : new Color(0.4f, 0.3f, 0.15f)), "LampShade");
+            // the bed you are lying in
             Prim.Make(PrimitiveType.Cube, r, new Vector3(-1.8f, 0.3f, 1.9f), new Vector3(2.2f, 0.6f, 3.0f), Mats.NewLit(new Color(0.55f, 0.4f, 0.3f)), "BedFrame");
-            Prim.Make(PrimitiveType.Cube, r, new Vector3(-1.8f, 0.68f, 1.75f), new Vector3(2.1f, 0.22f, 2.6f), Mats.NewLit(new Color(0.6f, 0.72f, 0.95f)), "Blanket");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(-1.8f, 0.68f, 1.45f), new Vector3(2.1f, 0.24f, 2.0f), Mats.NewLit(new Color(0.6f, 0.72f, 0.95f)), "Blanket");
+            Prim.Make(PrimitiveType.Sphere, r, new Vector3(-1.8f, 0.86f, 1.7f), new Vector3(1.1f, 0.42f, 1.7f), Mats.NewLit(new Color(0.6f, 0.72f, 0.95f)), "BlanketBody");
             Prim.Make(PrimitiveType.Cube, r, new Vector3(-1.8f, 0.78f, 3.0f), new Vector3(1.3f, 0.22f, 0.6f), Mats.NewLit(Color.white), "Pillow");
-            Prim.Make(PrimitiveType.Cube, r, new Vector3(0.2f, 0.4f, 2.9f), new Vector3(0.9f, 0.8f, 0.8f), Mats.NewLit(new Color(0.5f, 0.36f, 0.27f)), "Nightstand");
+            Prim.Make(PrimitiveType.Cube, r, new Vector3(-0.3f, 0.4f, 2.9f), new Vector3(0.9f, 0.8f, 0.8f), Mats.NewLit(wood), "Nightstand");
             Vector3 half;
-            var clock = Models.Spawn("Clock", r, 0.75f, false, out half, true);
-            clock.localPosition = new Vector3(0.2f, 0.8f + 0.37f, 2.75f);
-            clock.localRotation = Quaternion.Euler(0, Tuning.ModelYawTowardCamera, 0);
-            var hero = Models.Spawn("Character", r, 1.2f, false, out half);
-            hero.localPosition = night ? new Vector3(-0.6f, 0, 1.6f) : new Vector3(-1.8f, 0.75f, 2.2f);
-            hero.localRotation = Quaternion.Euler(0, night ? 110 : 0, 0) * Quaternion.Euler(0, Tuning.ModelYawTowardCamera, 0);
+            var clock = Models.Spawn("Clock", r, 0.62f, true, out half, true);
+            clock.name = "AlarmClock";
+            clock.localPosition = ClockPos;
+            clock.localRotation = Quaternion.Euler(0, -90, 0) * Quaternion.Euler(0, Tuning.ModelYawTowardCamera - 180, 0);   // faces the pillow
             return r;
         }
 
         public static void Frame(GameRoot g, bool night)
         {
-            g.Cam.transform.position = new Vector3(-0.3f, -500 + 1.7f, -3.4f);
-            g.Cam.transform.rotation = Quaternion.Euler(9, 0, 0);
+            g.Cam.transform.position = Origin + Head;
+            g.Cam.fieldOfView = 62;
             RenderSettings.fog = false;
-            g.Cam.backgroundColor = night ? new Color(0.05f, 0.05f, 0.1f) : new Color(0.9f, 0.85f, 0.8f);
-            RenderSettings.ambientLight = night ? new Color(0.36f, 0.38f, 0.6f) : new Color(0.8f, 0.75f, 0.7f);
+            g.Cam.backgroundColor = Color.black;
+            RenderSettings.ambientLight = night ? new Color(0.3f, 0.33f, 0.56f) : new Color(0.86f, 0.8f, 0.74f);
+            g.Sun.shadows = LightShadows.None;      // it is indoors: the "sun" just shapes the walls
             g.Sun.color = night ? new Color(0.55f, 0.6f, 1f) : new Color(1f, 0.93f, 0.8f);
-            g.Sun.intensity = night ? 0.5f : 1.3f;
-            g.Sun.transform.rotation = Quaternion.Euler(40, -35, 0);
+            g.Sun.intensity = night ? 0.45f : 1.1f;
+            g.Sun.transform.rotation = Quaternion.Euler(35, 150, 0);
+            g.Post.Set(night ? 0.9f : 0.7f, night ? 0.45f : 0.22f, night ? -10 : 8, 6, Color.white, 0);
         }
     }
 }
